@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DNSC e-Clearance Hub | Davao del Norte State College</title>
     <script src="/static/qrcode.min.js"></script>
+    <script src="/static/jsQR.min.js"></script>
     <style>
       :root {
         --primary: #145a32;
@@ -2602,9 +2603,8 @@
 
           card.style.display = "block";
           if (res.status === 200) {
-            const resData = await res.json();
-            const data = Array.isArray(resData) ? resData : resData.items || [];
-            lastVerifiedStudentId = data.student_id;
+            const data = await res.json();
+            lastVerifiedStudentId = data.student_id || (data.claims && data.claims.sub) || "";
             alertDiv.innerHTML = `<div class="alert alert-success"><strong>VALID & AUTHENTIC CERTIFICATE</strong>: ${data.message}</div>`;
             detailsDiv.innerHTML = `
           <div style="background:#f8fafc; padding:1rem; border-radius:6px; border:1px solid #e2e8f0;">
@@ -2732,22 +2732,54 @@
         try {
           const img = new Image();
           const reader = new FileReader();
-          reader.onload = async function (e) {
+          reader.onload = function (e) {
             img.onload = async function () {
-              if ("BarcodeDetector" in window) {
+              let qrDecodedText = null;
+
+              // Method 1: Client-Side jsQR Engine (Canvas pixel buffer analysis)
+              if (typeof jsQR !== "undefined") {
+                try {
+                  const canvas = document.createElement("canvas");
+                  canvas.width = img.naturalWidth || img.width;
+                  canvas.height = img.naturalHeight || img.height;
+                  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+                  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                  const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                    inversionAttempts: "dontInvert",
+                  }) || jsQR(imageData.data, imageData.width, imageData.height, {
+                    inversionAttempts: "attemptBoth",
+                  });
+                  if (code && code.data && code.data.trim()) {
+                    qrDecodedText = code.data.trim();
+                  }
+                } catch (canvasErr) {
+                  console.warn("jsQR Canvas scan warning:", canvasErr);
+                }
+              }
+
+              // Method 2: Native BarcodeDetector Fallback
+              if (!qrDecodedText && "BarcodeDetector" in window) {
                 try {
                   const detector = new BarcodeDetector({ formats: ["qr_code"] });
                   const codes = await detector.detect(img);
-                  if (codes.length > 0 && codes[0].rawValue) {
-                    document.getElementById("verifyTokenInput").value = codes[0].rawValue.trim();
-                    verifySlip();
-                    return;
+                  if (codes.length > 0 && codes[0].rawValue && codes[0].rawValue.trim()) {
+                    qrDecodedText = codes[0].rawValue.trim();
                   }
                 } catch (detErr) {
-                  console.warn("BarcodeDetector fallback:", detErr);
+                  console.warn("BarcodeDetector scan warning:", detErr);
                 }
               }
-              alert("QR image loaded. You may also click 'Paste Last Generated Slip' or paste the token directly.");
+
+              if (qrDecodedText) {
+                const tokenInput = document.getElementById("verifyTokenInput");
+                if (tokenInput) {
+                  tokenInput.value = qrDecodedText;
+                }
+                verifySlip();
+              } else {
+                alert("Could not decode QR code from the uploaded image. Please ensure the QR code is clearly visible, or use 'Paste Last Generated Slip' / paste the token directly.");
+              }
             };
             img.src = e.target.result;
           };
