@@ -49,3 +49,17 @@ def revoke_session(db: Session, token: str) -> None:
     if session is not None:
         db.delete(session)
         db.commit()
+
+
+def purge_expired_sessions(db: Session) -> int:
+    """Delete all expired StaffSession rows and return the number removed."""
+    now = datetime.now(timezone.utc)
+    expired = [
+        s for s in db.scalars(select(StaffSession)).all()
+        if as_utc(s.expires_at) <= now
+    ]
+    for s in expired:
+        db.delete(s)
+    if expired:
+        db.commit()
+    return len(expired)
