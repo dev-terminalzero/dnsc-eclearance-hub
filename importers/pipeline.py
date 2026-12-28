@@ -4,9 +4,12 @@ import io
 import json
 import logging
 from collections import defaultdict
+from datetime import datetime, timezone
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 import defusedxml.ElementTree as ET
 import httpx
 from pydantic import ValidationError
@@ -71,35 +74,94 @@ def upsert_clearance(
     db.flush()
 
 
+MAX_REGISTRAR_PAGES = 1000
+REGISTRAR_RETRY_COUNT = 3
+MAX_RETRY_AFTER_SECONDS = 60
+
+
+def _registrar_list_url() -> str:
+    """Normalize the configured base URL.
+
+    ``REGISTRAR_API_URL`` must point at the collection endpoint because the
+    client appends ``?page=...&size=...``. If a bare origin is configured
+    (e.g. ``http://127.0.0.1:8001``), append the official Starter Kit path
+    instead of silently requesting ``http://127.0.0.1:8001?page=1&size=20``.
+    """
+    url = settings.REGISTRAR_API_URL.strip()
+    if urlparse(url).path in ("", "/"):
+        url = url.rstrip("/") + "/api/v1/students"
+    return url
+
+
+def _parse_retry_after(value: str | None, default: int = 2) -> int:
+    """Parse Retry-After as either delta-seconds or an HTTP-date, clamped."""
+    if not value:
+        return default
+    try:
+        return max(1, min(int(value), MAX_RETRY_AFTER_SECONDS))
+    except (TypeError, ValueError):
+        pass
+    try:
+        target = parsedate_to_datetime(value)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        delta = (target - datetime.now(timezone.utc)).total_seconds()
+        return max(1, min(int(delta), MAX_RETRY_AFTER_SECONDS))
+    except (TypeError, ValueError):
+        return default
+
+
 async def fetch_all_registrar_students() -> list[dict[str, Any]]:
     all_students: list[dict[str, Any]] = []
     page = 1
     size = 20
+    base_url = _registrar_list_url()
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         while True:
-            url = f"{settings.REGISTRAR_API_URL}?page={page}&size={size}"
-            retries = 3
-            data_page = None
+            url = f"{base_url}?page={page}&size={size}"
+            data_page: dict[str, Any] | None = None
 
-            for attempt in range(retries):
+            for _attempt in range(REGISTRAR_RETRY_COUNT):
                 resp = await client.get(url, headers={"X-API-Key": settings.REGISTRAR_API_KEY})
                 if resp.status_code == 503:
-                    retry_after = int(resp.headers.get("Retry-After", "2"))
-                    logger.warning("Registrar 503 received. Sleeping for %d seconds (R5)", retry_after)
+                    retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+                    logger.warning(
+                        "Registrar 503 received for page %d. Sleeping %ds (R5)",
+                        page,
+                        retry_after,
+                    )
                     await asyncio.sleep(retry_after)
                     continue
                 resp.raise_for_status()
                 data_page = resp.json()
                 break
 
-            if not data_page or "data" not in data_page:
+            if data_page is None:
+                # Never silently return a partial/empty sync: an unavailable
+                # upstream must surface as an error to the caller.
+                raise RuntimeError(
+                    f"Registrar API unavailable after {REGISTRAR_RETRY_COUNT} "
+                    f"attempts (page {page})."
+                )
+
+            if "data" not in data_page:
                 break
+            if not isinstance(data_page["data"], list):
+                raise RuntimeError(
+                    f"Registrar API returned a non-list 'data' field on page {page}."
+                )
 
             all_students.extend(data_page["data"])
             if not data_page.get("has_next", False):
                 break
+
             page += 1
+            if page > MAX_REGISTRAR_PAGES:
+                raise RuntimeError(
+                    f"Registrar pagination exceeded {MAX_REGISTRAR_PAGES} pages; "
+                    "aborting to avoid an infinite loop."
+                )
 
     return all_students
 
@@ -179,7 +241,14 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
 
     card_aggregates = defaultdict(lambda: {"books": 0, "fines": Decimal("0.00"), "cards": []})
 
-    for elem in root.findall("./borrower"):
+    borrowers = root.findall("./borrower")
+    if not borrowers:
+        logger.warning(
+            "Library XML %s contained no <borrower> records; nothing to import.",
+            xml_path.name,
+        )
+
+    for elem in borrowers:
         raw_dict = {
             "card": elem.attrib.get("card", "UNKNOWN"),
             "name": elem.findtext("name", default="").strip(),
@@ -256,6 +325,17 @@ def ingest_accounting_csv(db: Session, csv_path: Path, manifest_path: Path) -> d
             stats["rejected"] += 1
             continue
 
+        expected_balance = validated.assessed - validated.paid
+        if expected_balance != validated.balance:
+            logger.warning(
+                "Accounting row %s: Assessed(%s) - Paid(%s) = %s, but Balance is %s",
+                validated.student_no,
+                validated.assessed,
+                validated.paid,
+                expected_balance,
+                validated.balance,
+            )
+
         is_clear = validated.balance <= Decimal("0.00")
         status = ClearanceStatus.CLEARED if is_clear else ClearanceStatus.HOLD
         remarks = f"Balance: PHP {validated.balance:.2f} (Term: {validated.term})"
@@ -282,6 +362,15 @@ def scan_drop_folder(db: Session) -> dict[str, dict[str, int]]:
 
         manifest_path = drop_dir / f"{file_path.name}.manifest.json"
         if not manifest_path.exists():
+            # An unsigned drop is a policy violation, not something to ignore
+            # silently. Record it so administrators can see the attempt.
+            log_rejection(
+                db,
+                "DROP_FOLDER_SEC",
+                file_path.name,
+                "Missing HMAC manifest; file was not processed",
+            )
+            db.commit()
             continue
 
         try:

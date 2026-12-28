@@ -1,0 +1,7 @@
+# Drop-folder payloads (CSV/XML) are hashed byte-for-byte by the HMAC manifest
+# verifier. Forcing LF checkouts prevents a Windows core.autocrlf setting from
+# silently changing the bytes after a manifest is signed.
+* text=auto eol=lf
+
+*.docx binary
+*.pdf binary

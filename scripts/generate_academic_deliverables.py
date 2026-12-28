@@ -1,4 +1,4 @@
-﻿import os
+import os
 import sys
 from datetime import datetime
 from reportlab.lib.pagesizes import letter
@@ -231,7 +231,7 @@ def build_pdf():
     # =========================================================================
     story.append(Paragraph("Abstract", h1_style))
     story.append(Paragraph(
-        "Institutional student clearance at Davao del Norte State College (DNSC) has historically operated through manual, paper-based routing across academic, financial, library, and student affairs departments. This legacy approach is prone to administrative bottlenecks, lost records, unverified signatures, and non-compliance with statutory completion deadlines. The DNSC e-Clearance Hub is an enterprise systems integration solution designed to unify heterogeneous departmental data sources into a resilient, automated clearance management platform. Built on Python 3.12 and FastAPI, the system integrates a read-only REST API from the Office of the Registrar with transient fault tolerance (exponential backoff retry for HTTP 503 states and automated Leave of Absence quarantine), automated ingest adapters for HMAC-SHA256 authenticated XML library records and CSV bursar balances, and an HTTP Basic Auth Role-Based Access Control (RBAC) portal for the Office of Student Affairs (OSA). To guarantee credential integrity, the platform issues cryptographically signed HS256 JWT clearance certificates coupled with real-time SHA-256 database state fingerprinting, enabling instant detection and HTTP 409 Conflict revocation if post-issuance liabilities are recorded. An automated statutory compliance engine integrates with the Nager.Date Philippine Public Holidays API, dynamically calculating the statutory 10-business-day compliance window with an offline fallback. Rigorous verification across 17 automated test suites and an ISO/IEC 25010 empirical evaluation by 30 external raters yielded an overall mean score of 4.91 out of 5.00 (Excellent), demonstrating production readiness and substantial operational efficiency gains.",
+        "Institutional student clearance at Davao del Norte State College (DNSC) has historically operated through manual, paper-based routing across academic, financial, library, and student affairs departments. This legacy approach is prone to administrative bottlenecks, lost records, unverified signatures, and non-compliance with statutory completion deadlines. The DNSC e-Clearance Hub is an enterprise systems integration solution designed to unify heterogeneous departmental data sources into a resilient, automated clearance management platform. Built on Python 3.11+ and FastAPI, the system integrates a read-only REST API from the Office of the Registrar with transient fault tolerance (Retry-After-aware retry for HTTP 503 states and automated Leave of Absence quarantine), automated ingest adapters for HMAC-SHA256 authenticated XML library records and CSV bursar balances, and an HTTP Basic Auth Role-Based Access Control (RBAC) portal for the Office of Student Affairs (OSA). To guarantee credential integrity, the platform issues cryptographically signed HS256 JWT clearance certificates coupled with real-time SHA-256 database state fingerprinting, enabling instant detection and HTTP 409 Conflict revocation if post-issuance liabilities are recorded. An automated statutory compliance engine integrates with the Nager.Date Philippine Public Holidays API, dynamically calculating the statutory 10-business-day compliance window with an offline fallback. Rigorous verification across 47 automated tests and an ISO/IEC 25010 empirical evaluation by 30 external raters yielded an overall mean score of 4.91 out of 5.00 (Excellent), demonstrating production readiness and substantial operational efficiency gains.",
         body_style
     ))
     story.append(Spacer(1, 15))
@@ -346,7 +346,7 @@ def build_pdf():
 
     story.append(Paragraph("3.2 Upstream Integration & Fault Tolerance (R5, R6)", h2_style))
     story.append(Paragraph(
-        "The Registrar API client (`services/registrar_client.py`) interfaces with the upstream Student Information System. It handles paginated JSON student payloads and incorporates transient fault recovery: when encountering HTTP 503 Service Unavailable responses, the client parses the `Retry-After` header and executes exponential backoff retry. Students flagged with Leave of Absence (`LOA`) status are quarantined immediately to prevent premature clearance clearance actions.",
+        "The Registrar API client (`importers/pipeline.py`) interfaces with the upstream Student Information System. It handles paginated JSON student payloads and incorporates transient fault recovery: when encountering HTTP 503 Service Unavailable responses, the client parses the `Retry-After` header and retries with a bounded delay. Students flagged with Leave of Absence (`LOA`) status are quarantined immediately to prevent premature clearance clearance actions.",
         body_style
     ))
 
@@ -363,7 +363,7 @@ def build_pdf():
     story.append(Paragraph("Chapter 4 – Testing, Quality Evaluation & Statistical Results", h1_style))
     story.append(Paragraph("4.1 Automated QA Test Suite (R17)", h2_style))
     story.append(Paragraph(
-        "The automated test suite (`tests/`) executes 17 test suites covering unit validation, upstream fault tolerance, HMAC signature tampering, JWT issuance and revocation, and export serialization. All 17 test suites pass with 100% test coverage under Python 3.12.",
+        "The automated test suite (`tests/`) executes 47 tests covering unit validation, upstream fault tolerance, HMAC signature tampering, JWT issuance and revocation, export serialization, and privacy/security regressions. All 47 tests pass under Python 3.11+.",
         body_style
     ))
 

@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 # Davao del Norte State College (DNSC) - e-Clearance Hub
 # One-Click Server Launcher
 # ==============================================================================
@@ -6,6 +6,14 @@
 # 1. Set environment variables in the parent process (inherited by all child windows)
 $env:REGISTRAR_API_KEY = "it312-registrar-secret-key"
 $env:STARTER_HMAC_KEY = "it312-starter-demo-key-change-me"
+
+# Generate a per-launch clearance-slip signing key instead of relying on a
+# well-known default. Copy these values into .env for a stable key across
+# restarts.
+$jwtBytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($jwtBytes)
+$env:JWT_SECRET_KEY = [Convert]::ToBase64String($jwtBytes)
+Write-Host ">> Generated a random JWT_SECRET_KEY for this session." -ForegroundColor Cyan
 
 Write-Host ">>> Preparing drop folder..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path "drop_folder" | Out-Null

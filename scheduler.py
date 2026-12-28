@@ -1,11 +1,14 @@
-﻿import argparse
+import argparse
 import asyncio
+import logging
 import time
 from sqlalchemy import select
 from core.database import SessionLocal, Base, engine
 from core.models import ClearanceRecord, OfficeType, ClearanceStatus
 from importers.pipeline import fetch_all_registrar_students, process_registrar_records, scan_drop_folder
 from security.crypto import mask_student_id
+
+logger = logging.getLogger("zenith.scheduler")
 
 
 async def run_scheduled_cycle(poll_registrar: bool = True) -> dict:
@@ -19,7 +22,11 @@ async def run_scheduled_cycle(poll_registrar: bool = True) -> dict:
             except Exception as exc:
                 reg_stats = {"error": str(exc)}
 
-        drop_stats = scan_drop_folder(db)
+        try:
+            drop_stats = scan_drop_folder(db)
+        except Exception as exc:
+            logger.error("Drop-folder scan failed: %s", exc)
+            drop_stats = {"error": str(exc)}
 
         print("\n=== DNSC e-CLEARANCE HUB: SCHEDULED HOLD SUMMARY (R2) ===")
         hold_summary = {}
@@ -44,6 +51,9 @@ def main():
     parser.add_argument("--interval", type=int, default=300, help="Polling interval in seconds")
     parser.add_argument("--no-registrar", action="store_true", help="Skip Registrar API poll")
     args = parser.parse_args()
+
+    if args.interval <= 0:
+        parser.error("--interval must be a positive number of seconds")
 
     if args.once:
         asyncio.run(run_scheduled_cycle(poll_registrar=not args.no_registrar))

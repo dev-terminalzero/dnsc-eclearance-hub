@@ -92,3 +92,17 @@ class StaffUser(Base):
     password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     office: Mapped[OfficeType] = mapped_column(Enum(OfficeType), nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class StaffSession(Base):
+    """Server-issued bearer session for staff UI logins.
+
+    The browser stores only this opaque token, never the staff password.
+    """
+
+    __tablename__ = "staff_sessions"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -737,6 +737,49 @@
         flex-shrink: 0 !important;
         min-width: max-content !important;
       }
+
+      /* Subtle Responsive & Mobile Usability Polish */
+      body {
+        line-height: 1.5;
+      }
+      input,
+      select,
+      textarea {
+        font-size: 0.95rem;
+      }
+      @media (max-width: 640px) {
+        header,
+        .navbar,
+        .header-actions {
+          flex-wrap: wrap;
+          gap: 0.5rem;
+        }
+        main,
+        .container,
+        .card {
+          padding-left: 0.9rem;
+          padding-right: 0.9rem;
+        }
+        .table-responsive,
+        table {
+          display: block;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+        .modal-content,
+        .modal-dialog {
+          width: calc(100% - 1.5rem) !important;
+          max-width: 100% !important;
+          margin: 0.75rem auto;
+        }
+        .btn,
+        button.btn,
+        .btn-primary,
+        #lookupBtn {
+          padding-top: 0.6rem;
+          padding-bottom: 0.6rem;
+        }
+      }
     </style>
   </head>
   <body>
@@ -1629,7 +1672,9 @@
         </div>
         <div class="modal-body">
           <div
+            id="demoQuickFillBlock"
             style="
+              display: none;
               margin-bottom: 1rem;
               padding: 0.6rem;
               background: #f1f5f9;
@@ -1706,7 +1751,16 @@
       function checkSession() {
         const raw = sessionStorage.getItem("dnsc_auth");
         if (raw) {
-          currentAuth = JSON.parse(raw);
+          try {
+            currentAuth = JSON.parse(raw);
+          } catch (e) {
+            currentAuth = null;
+          }
+          // Discard legacy/corrupt sessions that lack a bearer token.
+          if (!currentAuth || !currentAuth.token) {
+            currentAuth = null;
+            sessionStorage.removeItem("dnsc_auth");
+          }
         }
         updateSessionUI();
       }
@@ -1734,7 +1788,7 @@
           if (menuAvatar)
             menuAvatar.innerText = currentAuth.username.charAt(0).toUpperCase();
           if (menuLabel)
-            menuLabel.innerHTML = `<strong>${currentAuth.username}</strong> [${currentAuth.office}]`;
+            menuLabel.innerHTML = `<strong>${escapeHtml(currentAuth.username)}</strong> [${escapeHtml(currentAuth.office)}]`;
           if (dropName) dropName.innerText = currentAuth.username;
           if (dropRole)
             dropRole.innerText = currentAuth.isAdmin
@@ -1751,7 +1805,7 @@
             dropAction.className = "btn btn-dropdown-action btn-dropdown-logout";
           }
           if (indicator)
-            indicator.innerHTML = `<span><strong>${currentAuth.username}</strong> (${currentAuth.office}${currentAuth.isAdmin ? " | Admin" : ""})</span>`;
+            indicator.innerHTML = `<span><strong>${escapeHtml(currentAuth.username)}</strong> (${escapeHtml(currentAuth.office)}${currentAuth.isAdmin ? " | Admin" : ""})</span>`;
           if (authBtn) {
             authBtn.innerText = "Logout";
             authBtn.className = "btn btn-danger btn-sm";
@@ -1811,10 +1865,27 @@
           tabBtnAdmin.style.display = (currentAuth && currentAuth.isAdmin) ? "inline-block" : "none";
         }
       }
+      let demoModeEnabled = false;
+      (async function loadServerConfig() {
+        try {
+          const resp = await fetch("/health");
+          if (resp.ok) {
+            const data = await resp.json();
+            demoModeEnabled = Boolean(data.demo_mode);
+            const block = document.getElementById("demoQuickFillBlock");
+            if (block) block.style.display = demoModeEnabled ? "block" : "none";
+          }
+        } catch (_err) {
+          demoModeEnabled = false;
+        }
+      })();
+
       function openLoginModal(prefillUser = "") {
         document.getElementById("loginModal").classList.add("active");
         document.getElementById("loginError").innerText = "";
-        if (prefillUser) {
+        const block = document.getElementById("demoQuickFillBlock");
+        if (block) block.style.display = demoModeEnabled ? "block" : "none";
+        if (prefillUser && demoModeEnabled) {
           document.getElementById("quickFillSelect").value = prefillUser;
           handleQuickFill();
         }
@@ -1965,34 +2036,29 @@
         const errDiv = document.getElementById("loginError");
 
         try {
-          const res = await fetch("/admin/quarantine-log", {
-            headers: { Authorization: "Basic " + btoa(`${u}:${p}`) },
+          const res = await fetch("/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: u, password: p }),
           });
-
-          let office = "LIBRARY";
-          let isAdmin = false;
-
-          if (u === "registrar_admin") {
-            office = "REGISTRAR";
-            isAdmin = true;
-          } else if (u === "library_staff") {
-            office = "LIBRARY";
-          } else if (u === "accounting_staff") {
-            office = "ACCOUNTING";
-          } else if (u === "osa_officer") {
-            office = "OSA";
-          }
 
           if (res.status === 401) {
             errDiv.innerText = "Invalid username or password.";
             return;
           }
+          if (!res.ok) {
+            throw new Error("Login failed with status " + res.status);
+          }
 
+          // Store only the server-issued bearer token — never the password.
+          // Office and admin flag come from the server, not the client.
+          const data = await res.json();
           currentAuth = {
-            username: u,
-            password: p,
-            office: office,
-            isAdmin: isAdmin,
+            token: data.token,
+            username: data.username,
+            office: data.office,
+            isAdmin: !!data.is_admin,
+            expires_at: data.expires_at,
           };
           sessionStorage.setItem("dnsc_auth", JSON.stringify(currentAuth));
 
@@ -2065,6 +2131,14 @@
 
             function handleLogout() {
         const activeTabBeforeLogout = getActiveTabId();
+
+        // Best-effort server-side revocation; local state is cleared below.
+        if (currentAuth && currentAuth.token) {
+          fetch("/auth/logout", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + currentAuth.token },
+          }).catch(() => {});
+        }
 
         sessionStorage.removeItem("dnsc_auth");
         currentAuth = null;
@@ -2308,11 +2382,11 @@
 
             tbody.innerHTML += `
           <tr>
-            <td><strong>${off.office}</strong></td>
+            <td><strong>${escapeHtml(off.office)}</strong></td>
             <td>${stBadge}</td>
-            <td style="color:${st === "HOLD" ? "var(--danger)" : "var(--text-muted)"};">${desc}</td>
-            <td>${clearedBy}</td>
-            <td>${clearedAtDisplay}</td>
+            <td style="color:${st === "HOLD" ? "var(--danger)" : "var(--text-muted)"};">${escapeHtml(desc)}</td>
+            <td>${escapeHtml(clearedBy)}</td>
+            <td>${escapeHtml(clearedAtDisplay)}</td>
           </tr>
         `;
           });
@@ -2328,10 +2402,10 @@
 
             printTbody.innerHTML += `
           <tr>
-            <td style="border:1px solid #000; padding:6px;">${off.office}</td>
-            <td style="border:1px solid #000; padding:6px; text-align:center; font-weight:bold;">${st}</td>
-            <td style="border:1px solid #000; padding:6px;">${desc}</td>
-            <td style="border:1px solid #000; padding:6px;">${dateDisplay}</td>
+            <td style="border:1px solid #000; padding:6px;">${escapeHtml(off.office)}</td>
+            <td style="border:1px solid #000; padding:6px; text-align:center; font-weight:bold;">${escapeHtml(st)}</td>
+            <td style="border:1px solid #000; padding:6px;">${escapeHtml(desc)}</td>
+            <td style="border:1px solid #000; padding:6px;">${escapeHtml(dateDisplay)}</td>
           </tr>
         `;
           });
@@ -2405,8 +2479,7 @@
               headers: {
                 "Content-Type": "application/json",
                 Authorization:
-                  "Basic " +
-                  btoa(`${currentAuth.username}:${currentAuth.password}`),
+                  "Bearer " + currentAuth.token,
               },
               body: JSON.stringify({
                 student_id: studentId,
@@ -2478,8 +2551,7 @@
           const res = await fetch(`/offices/${office}/queue`, {
             headers: {
               Authorization:
-                "Basic " +
-                btoa(`${currentAuth.username}:${currentAuth.password}`),
+                "Bearer " + currentAuth.token,
             },
           });
           if (!res.ok) {
@@ -2495,7 +2567,7 @@
           tbody.innerHTML = "";
 
           if (items.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--success); padding:1.5rem;">All student clearance obligations are cleared for ${office}!</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--success); padding:1.5rem;">All student clearance obligations are cleared for ${escapeHtml(office)}!</td></tr>`;
           } else {
             items.forEach((row) => {
               const holdDetailsHtml = formatQueueHoldDetails(office, row.hold_reason);
@@ -2508,7 +2580,7 @@
               <td>${holdDetailsHtml}</td>
               <td>${balanceHtml}</td>
               <td>
-                <button class="btn btn-success btn-sm" onclick="signOffStudent('${row.student_id}')">Sign-Off</button>
+                <button class="btn btn-success btn-sm" onclick="signOffStudent('${escapeHtml(row.student_id)}')">Sign-Off</button>
               </td>
             </tr>
           `;
@@ -2528,7 +2600,7 @@
           }
         } catch (err) {
           if (msg)
-            msg.innerHTML = `<div class="alert alert-danger">${err.message}</div>`;
+            msg.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
           tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--danger);">Error loading office queue.</td></tr>`;
         } finally {
           if (refreshBtn) {
@@ -2554,8 +2626,7 @@
             headers: {
               "Content-Type": "application/json",
               Authorization:
-                "Basic " +
-                btoa(`${currentAuth.username}:${currentAuth.password}`),
+                "Bearer " + currentAuth.token,
             },
             body: JSON.stringify({
               student_id: studentId,
@@ -2605,32 +2676,32 @@
           if (res.status === 200) {
             const data = await res.json();
             lastVerifiedStudentId = data.student_id || (data.claims && data.claims.sub) || "";
-            alertDiv.innerHTML = `<div class="alert alert-success"><strong>VALID & AUTHENTIC CERTIFICATE</strong>: ${data.message}</div>`;
+            alertDiv.innerHTML = `<div class="alert alert-success"><strong>VALID & AUTHENTIC CERTIFICATE</strong>: ${escapeHtml(data.message)}</div>`;
             detailsDiv.innerHTML = `
           <div style="background:#f8fafc; padding:1rem; border-radius:6px; border:1px solid #e2e8f0;">
-            <p><strong>Student Name:</strong> ${data.student_name}</p>
-            <p><strong>Student ID:</strong> ${data.student_id} (${data.masked_id})</p>
-            <p><strong>Program Code:</strong> ${data.program}</p>
-            <p><strong>Issued At:</strong> ${new Date(data.issued_at).toLocaleString()}</p>
-            <p><strong>Expires At:</strong> ${new Date(data.expires_at).toLocaleString()}</p>
-            <p style="margin-top:0.5rem;"><strong>DB State Fingerprint (SHA-256):</strong> <code style="word-break:break-all;">${data.state_fingerprint}</code></p>
+            <p><strong>Student Name:</strong> ${escapeHtml(data.student_name)}</p>
+            <p><strong>Student ID:</strong> ${escapeHtml(data.student_id)} (${escapeHtml(data.masked_id)})</p>
+            <p><strong>Program Code:</strong> ${escapeHtml(data.program)}</p>
+            <p><strong>Issued At:</strong> ${escapeHtml(new Date(data.issued_at).toLocaleString())}</p>
+            <p><strong>Expires At:</strong> ${escapeHtml(new Date(data.expires_at).toLocaleString())}</p>
+            <p style="margin-top:0.5rem;"><strong>DB State Fingerprint (SHA-256):</strong> <code style="word-break:break-all;">${escapeHtml(data.state_fingerprint)}</code></p>
           </div>
         `;
             tamperSec.style.display = "block";
           } else if (res.status === 409) {
             const err = await res.json();
-            alertDiv.innerHTML = `<div class="alert alert-danger"><strong>REVOKED / COMPROMISED (409 Conflict)</strong>: ${err.detail}</div>`;
+            alertDiv.innerHTML = `<div class="alert alert-danger"><strong>REVOKED / COMPROMISED (409 Conflict)</strong>: ${escapeHtml(err.detail)}</div>`;
             detailsDiv.innerHTML = `<p style="color:var(--danger); font-size:0.9rem;">The cryptographic slip is genuine, but the live database state has changed since issuance (e.g., hold added or clearance modified).</p>`;
             tamperSec.style.display = "none";
           } else {
             const err = await res.json();
-            alertDiv.innerHTML = `<div class="alert alert-danger"><strong>VERIFICATION REJECTED</strong>: ${err.detail || "Invalid cryptographic token"}</div>`;
+            alertDiv.innerHTML = `<div class="alert alert-danger"><strong>VERIFICATION REJECTED</strong>: ${escapeHtml(err.detail || "Invalid cryptographic token")}</div>`;
             detailsDiv.innerHTML = "";
             tamperSec.style.display = "none";
           }
         } catch (err) {
           card.style.display = "block";
-          alertDiv.innerHTML = `<div class="alert alert-danger">Network Error: ${err.message}</div>`;
+          alertDiv.innerHTML = `<div class="alert alert-danger">Network Error: ${escapeHtml(err.message)}</div>`;
         }
       }
 
@@ -2648,7 +2719,7 @@
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: "Basic " + btoa("library_staff:LibPass!2025"),
+              Authorization: "Bearer " + currentAuth.token,
             },
             body: JSON.stringify({
               student_id: lastVerifiedStudentId,
@@ -2677,8 +2748,7 @@
             method: "POST",
             headers: {
               Authorization:
-                "Basic " +
-                btoa(`${currentAuth.username}:${currentAuth.password}`),
+                "Bearer " + currentAuth.token,
             },
           });
           if (!res.ok) {
@@ -3018,7 +3088,7 @@
         }
         fetch("/reports/clearance-summary?format=csv", {
           headers: {
-            Authorization: "Basic " + btoa(`${currentAuth.username}:${currentAuth.password}`)
+            Authorization: "Bearer " + currentAuth.token
           }
         })
         .then(res => {
@@ -3044,8 +3114,7 @@
           const res = await fetch("/admin/quarantine-log", {
             headers: {
               Authorization:
-                "Basic " +
-                btoa(`${currentAuth.username}:${currentAuth.password}`),
+                "Bearer " + currentAuth.token,
             },
           });
           if (!res.ok) return;
@@ -3077,7 +3146,31 @@
       }
 
       function exportReport(fmt) {
-        window.open(`/reports/clearance-summary?format=${fmt}`, "_blank");
+        if (!currentAuth) {
+          alert("Staff authentication required to export summary reports.");
+          return;
+        }
+        fetch(`/reports/clearance-summary?format=${encodeURIComponent(fmt)}`, {
+          headers: {
+            Authorization:
+              "Bearer " + currentAuth.token
+          }
+        })
+          .then(res => {
+            if (!res.ok) throw new Error("Export failed with status " + res.status);
+            return res.blob();
+          })
+          .then(blob => {
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `dnsc_clearance_summary_2026.${fmt}`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+          })
+          .catch(err => alert("Download Error: " + err.message));
       }
 
       window.addEventListener("DOMContentLoaded", () => {

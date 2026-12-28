@@ -1,4 +1,4 @@
-﻿import re
+import re
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -94,12 +94,14 @@ class AccountingCSVRow(BaseModel):
             return data
 
         def parse_curr(val: Any, field_name: str) -> Decimal:
+            if val is None:
+                raise ValueError(f"Missing required currency amount in {field_name}")
             if isinstance(val, (int, float, Decimal)):
                 return Decimal(str(val))
             if isinstance(val, str):
                 cleaned = val.replace(",", "").replace('"', "").strip()
                 if not cleaned:
-                    return Decimal("0.00")
+                    raise ValueError(f"Missing required currency amount in {field_name}")
                 try:
                     return Decimal(cleaned)
                 except InvalidOperation as exc:
@@ -119,9 +121,9 @@ class AccountingCSVRow(BaseModel):
             "student_no": str(data.get("StudentNo", data.get("student_no", ""))).strip(),
             "name": str(data.get("Name", data.get("name", ""))).strip(),
             "term": str(data.get("Term", data.get("term", ""))).strip(),
-            "assessed": parse_curr(data.get("Assessed", data.get("assessed", "0")), "Assessed"),
-            "paid": parse_curr(data.get("Paid", data.get("paid", "0")), "Paid"),
-            "balance": parse_curr(data.get("Balance", data.get("balance", "0")), "Balance"),
+            "assessed": parse_curr(data.get("Assessed", data.get("assessed")), "Assessed"),
+            "paid": parse_curr(data.get("Paid", data.get("paid")), "Paid"),
+            "balance": parse_curr(data.get("Balance", data.get("balance")), "Balance"),
             "last_payment_date": parse_date(data.get("LastPaymentDate", data.get("last_payment_date"))),
         }
 

@@ -1,20 +1,82 @@
 import os
+import secrets
 from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+# Load a local .env file when present. This makes the documented
+# "copy .env.example to .env" workflow actually take effect.
+load_dotenv()
+
+# The clearance-slip signing key must never fall back to a publicly known
+# value. If no key is configured we generate a random per-process key so the
+# application still boots for a local demo, but all issued slips are
+# invalidated on restart and the weakness is loudly reported at startup.
+_JWT_SECRET_FROM_ENV = os.getenv("JWT_SECRET_KEY")
+JWT_SECRET_IS_EPHEMERAL = not bool(_JWT_SECRET_FROM_ENV)
+
+# Placeholder values that ship with the starter kit. They keep the one-click
+# demo working, but must be overridden for anything beyond a local demo.
+_DEMO_HMAC_KEY = "it312-starter-demo-key-change-me"
+_DEMO_REGISTRAR_KEY = "it312-registrar-secret-key"
 
 
 @dataclass(frozen=True)
 class Settings:
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./dnsc_hub.db")
-    JWT_SECRET_KEY: str = os.getenv(
-        "JWT_SECRET_KEY", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    JWT_SECRET_KEY: str = _JWT_SECRET_FROM_ENV or secrets.token_hex(32)
+    JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
+    JWT_EXPIRATION_DAYS: int = int(os.getenv("JWT_EXPIRATION_DAYS", "30"))
+    STARTER_HMAC_KEY: str = os.getenv("STARTER_HMAC_KEY", _DEMO_HMAC_KEY)
+    # Pinned to the official Starter Kit mock API route. The Registrar client
+    # appends ?page=...&size=... to this value, so it must include the path.
+    REGISTRAR_API_URL: str = os.getenv(
+        "REGISTRAR_API_URL", "http://127.0.0.1:8001/api/v1/students"
     )
-    JWT_ALGORITHM: str = "HS256"
-    STARTER_HMAC_KEY: str = os.getenv("STARTER_HMAC_KEY", "it312-starter-demo-key-change-me")
-    # Pinned to the official Starter Kit mock API route
-    REGISTRAR_API_URL: str = os.getenv("REGISTRAR_API_URL", "http://127.0.0.1:8001/api/v1/students")
-    REGISTRAR_API_KEY: str = os.getenv("REGISTRAR_API_KEY", "it312-registrar-secret-key")
+    REGISTRAR_API_KEY: str = os.getenv("REGISTRAR_API_KEY", _DEMO_REGISTRAR_KEY)
     DROP_FOLDER_PATH: str = os.getenv("DROP_FOLDER_PATH", "./drop_folder")
-    NAGER_DATE_BASE_URL: str = "https://date.nager.at/api/v3/PublicHolidays"
+    NAGER_DATE_BASE_URL: str = os.getenv(
+        "NAGER_DATE_BASE_URL", "https://date.nager.at/api/v3/PublicHolidays"
+    )
+    # Comma-separated allowlist. "*" is intentionally not the default because
+    # it is incompatible with credentialed (Basic auth) browser requests.
+    CORS_ALLOW_ORIGINS: str = os.getenv(
+        "CORS_ALLOW_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000"
+    )
+    # Show classroom/capstone quick-fill demo buttons in the staff login UI.
+    # Set DEMO_MODE=false in .env before any real school deployment.
+    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+    def __post_init__(self) -> None:
+        # HS256 is the only algorithm this service understands. Refusing to
+        # boot on anything else prevents an algorithm-confusion misconfiguration.
+        if self.JWT_ALGORITHM.upper() != "HS256":
+            raise ValueError(
+                f"Unsupported JWT_ALGORITHM '{self.JWT_ALGORITHM}'. Only HS256 is allowed."
+            )
+        if self.JWT_EXPIRATION_DAYS <= 0:
+            raise ValueError("JWT_EXPIRATION_DAYS must be a positive integer.")
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.CORS_ALLOW_ORIGINS.split(",")
+            if origin.strip()
+        ]
+
+    @property
+    def using_demo_hmac_key(self) -> bool:
+        return self.STARTER_HMAC_KEY == _DEMO_HMAC_KEY
+
+    @property
+    def using_demo_registrar_key(self) -> bool:
+        return self.REGISTRAR_API_KEY == _DEMO_REGISTRAR_KEY
 
 
 settings = Settings()
