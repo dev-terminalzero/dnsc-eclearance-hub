@@ -157,6 +157,37 @@
             </div>
           </form>
 
+          <details class="info-disclosure" aria-label="Verify with DNSC Email OTP">
+            <summary>Verify with DNSC Email OTP (6-digit code)</summary>
+            <div style="display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.65rem; max-width: 520px;">
+              <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <input
+                  type="text"
+                  id="otpStudentId"
+                  placeholder="Student ID (e.g., 2026-29417)"
+                  style="flex: 1; min-width: 190px;"
+                />
+                <button type="button" id="requestOtpBtn" class="btn btn-primary" onclick="requestEmailOtp()">
+                  Send 6-Digit Code
+                </button>
+              </div>
+              <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <input
+                  type="text"
+                  id="otpCodeInput"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="Enter 6-digit code"
+                  style="flex: 1; min-width: 190px;"
+                />
+                <button type="button" id="verifyOtpBtn" class="btn btn-primary" onclick="verifyEmailOtp()">
+                  Verify Code
+                </button>
+              </div>
+              <div id="otpStatusMsg" role="status" aria-live="polite" style="font-size: 0.85rem; color: var(--text-muted);"></div>
+            </div>
+          </details>
+
           <details class="info-disclosure" aria-label="Office contacts and dispute channel">
             <summary>Office Contacts &amp; Dispute Channel</summary>
             <div class="office-contacts-grid">

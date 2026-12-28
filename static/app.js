@@ -1589,3 +1589,61 @@ function filterQueueTable() {
           showTab(hashTab);
         }
       });
+
+      // --- STUDENT EMAIL OTP UI ---
+      async function requestEmailOtp() {
+        const sid = (document.getElementById("otpStudentId")?.value || "").trim();
+        const msg = document.getElementById("otpStatusMsg");
+        const btn = document.getElementById("requestOtpBtn");
+        if (!sid) {
+          if (msg) msg.innerText = "Please enter your Student ID first.";
+          return;
+        }
+        if (btn) btn.setAttribute("aria-busy", "true");
+        try {
+          const resp = await fetch("/students/request-otp", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ student_id: sid }),
+          });
+          const data = await resp.json();
+          if (msg) {
+            msg.innerText = resp.ok
+              ? (data.message || "Verification code sent.")
+              : (data.detail || "Unable to send verification code.");
+          }
+        } catch (_err) {
+          if (msg) msg.innerText = "Network error while requesting verification code.";
+        } finally {
+          if (btn) btn.removeAttribute("aria-busy");
+        }
+      }
+
+      async function verifyEmailOtp() {
+        const sid = (document.getElementById("otpStudentId")?.value || "").trim();
+        const code = (document.getElementById("otpCodeInput")?.value || "").trim();
+        const msg = document.getElementById("otpStatusMsg");
+        const btn = document.getElementById("verifyOtpBtn");
+        if (!sid || code.length !== 6) {
+          if (msg) msg.innerText = "Enter your Student ID and the 6-digit code.";
+          return;
+        }
+        if (btn) btn.setAttribute("aria-busy", "true");
+        try {
+          const resp = await fetch("/students/verify-otp", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ student_id: sid, code }),
+          });
+          const data = await resp.json();
+          if (msg) {
+            msg.innerText = resp.ok
+              ? "Email OTP verified successfully!"
+              : (data.detail || "Invalid or expired verification code.");
+          }
+        } catch (_err) {
+          if (msg) msg.innerText = "Network error while verifying code.";
+        } finally {
+          if (btn) btn.removeAttribute("aria-busy");
+        }
+      }
