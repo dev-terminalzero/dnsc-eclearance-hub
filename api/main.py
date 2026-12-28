@@ -19,7 +19,7 @@ from fastapi.security import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session, selectinload
 from core.config import JWT_SECRET_IS_EPHEMERAL, settings
@@ -42,6 +42,11 @@ from security.crypto import (
     mask_student_id,
 )
 from security.identity import identity_challenge_matches
+from security.otp import (
+    create_student_otp,
+    send_otp_email,
+    verify_student_otp,
+)
 from security.rate_limit import (
     client_ip,
     inquiry_rate_limiter,
@@ -638,6 +643,60 @@ def get_student_hold_summary(
             for r in records
         ],
     }
+
+
+class OTPRequestPayload(BaseModel):
+    student_id: str = Field(..., min_length=3, max_length=20)
+
+
+class OTPVerifyPayload(BaseModel):
+    student_id: str = Field(..., min_length=3, max_length=20)
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+@app.post("/students/request-otp")
+def request_student_otp(
+    payload: OTPRequestPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Send a short-lived 6-digit OTP to the student's registered email.
+
+    Always returns a generic message to avoid student ID enumeration.
+    """
+    inquiry_rate_limiter.check(f"otp:{client_ip(request)}")
+    student = db.scalar(select(Student).where(Student.student_id == payload.student_id.strip()))
+    delivery = "skipped"
+    if student and student.email:
+        code, _expires_at = create_student_otp(db, student.student_id)
+        delivery = send_otp_email(student.email, student.student_id, code)
+    return {
+        "message": "If the Student ID has a registered email, a verification code has been sent.",
+        "expires_in_minutes": settings.OTP_TTL_MINUTES,
+        "delivery": delivery if settings.DEMO_MODE else "sent",
+    }
+
+
+@app.post("/students/verify-otp")
+def verify_student_otp_endpoint(
+    payload: OTPVerifyPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Verify a 6-digit single-use OTP for a student."""
+    inquiry_rate_limiter.check(f"otp_verify:{client_ip(request)}")
+    sid = payload.student_id.strip()
+    if not verify_student_otp(db, sid, payload.code):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired verification code.",
+        )
+    return {
+        "verified": True,
+        "student_id": sid,
+        "message": "Email OTP verified successfully.",
+    }
+
 
 @app.get("/offices/{office_id}/queue")
 def get_office_queue(

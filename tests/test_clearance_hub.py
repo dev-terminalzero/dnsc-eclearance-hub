@@ -1091,6 +1091,47 @@ def test_rate_limiter_blocks_excess_requests():
     limiter.check("client-2")
 
 
+def test_student_otp_full_lifecycle_and_safe_fallback():
+    from core.models import StudentOTP
+    from security.otp import create_student_otp, send_otp_email, verify_student_otp
+
+    with TestingSessionLocal() as db:
+        # Unknown student request must not enumerate or error.
+        unknown = client.post("/students/request-otp", json={"student_id": "2099-99999"})
+        assert unknown.status_code == 200
+        assert "verification code" in unknown.json()["message"]
+
+        # Known student OTP creation + single-use verification.
+        code, _exp = create_student_otp(db, "2025-00001")
+        assert len(code) == 6 and code.isdigit()
+
+        # Wrong code fails.
+        bad = client.post(
+            "/students/verify-otp",
+            json={"student_id": "2025-00001", "code": "000000" if code != "000000" else "999999"},
+        )
+        assert bad.status_code == 401
+
+        # Correct code succeeds once, then is consumed.
+        ok = client.post("/students/verify-otp", json={"student_id": "2025-00001", "code": code})
+        assert ok.status_code == 200
+        assert ok.json()["verified"] is True
+
+        replay = client.post("/students/verify-otp", json={"student_id": "2025-00001", "code": code})
+        assert replay.status_code == 401
+
+        # Expired OTP is rejected and removed.
+        expired_code, _ = create_student_otp(db, "2025-00001")
+        row = db.scalar(select(StudentOTP).where(StudentOTP.student_id == "2025-00001"))
+        row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+        assert verify_student_otp(db, "2025-00001", expired_code) is False
+
+        # Safe fallback when SMTP_HOST is empty in DEMO_MODE.
+        delivery = send_otp_email("juan.delacruz@dnsc.edu.ph", "2025-00001", "123456")
+        assert delivery == "console"
+
+
 def test_login_lockout_tracker_blocks_after_max_failures():
     from fastapi import HTTPException
     from security.rate_limit import LoginLockoutTracker

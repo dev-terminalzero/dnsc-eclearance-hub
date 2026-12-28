@@ -56,6 +56,20 @@ class Settings:
     TRUST_PROXY_HEADERS: bool = os.getenv(
         "TRUST_PROXY_HEADERS", "false"
     ).strip().lower() in ("1", "true", "yes", "on")
+    # Optional SMTP settings for Student Email OTP verification.
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER: str = os.getenv("SMTP_USER", "").strip()
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "").strip()
+    SMTP_FROM: str = os.getenv("SMTP_FROM", "noreply@dnsc.edu.ph").strip()
+    SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "true").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    OTP_TTL_MINUTES: int = int(os.getenv("OTP_TTL_MINUTES", "5"))
+    OTP_MAX_ATTEMPTS: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
 
     def __post_init__(self) -> None:
         # HS256 is the only algorithm this service understands. Refusing to
