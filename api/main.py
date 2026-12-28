@@ -42,7 +42,13 @@ from security.crypto import (
     mask_student_id,
 )
 from security.identity import identity_challenge_matches
-from security.sessions import as_utc, create_session, get_session_staff, revoke_session
+from security.sessions import (
+    as_utc,
+    create_session,
+    get_session_staff,
+    purge_expired_sessions,
+    revoke_session,
+)
 from services.holidays import calculate_clearance_deadline, business_days_remaining
 from importers.pipeline import (
     scan_drop_folder,
@@ -129,6 +135,12 @@ def _log_security_warnings() -> None:
         "STAFF_PASSWORD_<USERNAME>). Change them before any real deployment."
     )
 
+def _cleanup_expired_sessions() -> None:
+    with SessionLocal() as db:
+        removed = purge_expired_sessions(db)
+        if removed:
+            logger.info("Purged %d expired staff session(s) on startup.", removed)
+
 # ---------------------------------------------------------------------------
 # Application Lifespan & Instance
 # ---------------------------------------------------------------------------
@@ -136,6 +148,7 @@ def _log_security_warnings() -> None:
 async def lifespan(app: FastAPI):
     _log_security_warnings()
     await run_in_threadpool(_seed_initial_staff)
+    await run_in_threadpool(_cleanup_expired_sessions)
     yield
 
 app = FastAPI(
