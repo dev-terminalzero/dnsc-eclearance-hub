@@ -779,3 +779,52 @@ button[aria-busy="true"],
   cursor: wait;
   pointer-events: none;
 }
+
+/* Clearance 3-step guide, Office Contacts, and FAQ */
+.clearance-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  margin: 0.85rem 0 1.1rem;
+}
+.clearance-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 0.85rem;
+}
+.info-disclosure {
+  margin-top: 0.9rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 0.88rem;
+}
+.info-disclosure summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #1e293b;
+}
+.office-contacts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.6rem;
+  font-size: 0.83rem;
+}
+.faq-list {
+  margin: 0.6rem 0 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+}
+.muted {
+  color: var(--text-muted, #64748b);
+}
