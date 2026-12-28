@@ -1091,9 +1091,16 @@ def test_rate_limiter_blocks_excess_requests():
     limiter.check("client-2")
 
 
-def test_student_otp_full_lifecycle_and_safe_fallback():
+def test_student_otp_full_lifecycle_and_safe_fallback(monkeypatch):
+    from dataclasses import replace
     from core.models import StudentOTP
+    import security.otp as otp_module
     from security.otp import create_student_otp, send_otp_email, verify_student_otp
+
+    # Make the test independent of any local .env overrides.
+    monkeypatch.setattr(
+        otp_module, "settings", replace(otp_module.settings, DEMO_MODE=True, SMTP_HOST="")
+    )
 
     with TestingSessionLocal() as db:
         # Unknown student request must not enumerate or error.
