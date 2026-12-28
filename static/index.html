@@ -110,6 +110,20 @@
             Official clearance certificates can be printed for both cleared
             students and students with pending departmental deficiencies.
           </div>
+          <section class="clearance-steps" aria-label="How clearance works">
+            <div class="clearance-step">
+              <strong>1. Check Holds</strong>
+              <span>Enter your Student ID and registered surname or DNSC email.</span>
+            </div>
+            <div class="clearance-step">
+              <strong>2. Resolve Issues</strong>
+              <span>Settle any pending Library, Accounting, OSA, or Registrar remarks.</span>
+            </div>
+            <div class="clearance-step">
+              <strong>3. Get QR Slip</strong>
+              <span>Once all 4 offices show <em>CLEARED</em>, print or save your signed QR certificate.</span>
+            </div>
+          </section>
           <form
             id="studentSearchForm"
             onsubmit="searchStudent(event)"
@@ -142,6 +156,29 @@
               Identity Challenge: Enter your registered Student ID along with your institutional email (or registered surname) to validate ownership under RA 10173.
             </div>
           </form>
+
+          <details class="info-disclosure" aria-label="Office contacts and dispute channel">
+            <summary>Office Contacts &amp; Dispute Channel</summary>
+            <div class="office-contacts-grid">
+              <div><strong>Registrar</strong><br />registrar@dnsc.edu.ph<br /><span class="muted">Mon–Fri, 8:00 AM–5:00 PM</span></div>
+              <div><strong>Library</strong><br />library@dnsc.edu.ph<br /><span class="muted">Mon–Fri, 8:00 AM–5:00 PM</span></div>
+              <div><strong>Accounting</strong><br />accounting@dnsc.edu.ph<br /><span class="muted">Mon–Fri, 8:00 AM–5:00 PM</span></div>
+              <div><strong>OSA</strong><br />osa@dnsc.edu.ph<br /><span class="muted">Mon–Fri, 8:00 AM–5:00 PM</span></div>
+            </div>
+            <p class="muted" style="margin: 0.5rem 0 0; font-size: 0.82rem;">
+              For stalled requests or record disputes, contact the specific office above with your Student ID and supporting receipt or clearance slip.
+            </p>
+          </details>
+
+          <details class="info-disclosure" aria-label="Frequently asked questions">
+            <summary>Frequently Asked Questions</summary>
+            <ul class="faq-list">
+              <li><strong>Why did my identity check fail?</strong> Your surname or DNSC email must match the Registrar masterlist exactly.</li>
+              <li><strong>Why is my Accounting status on HOLD?</strong> An unpaid tuition or miscellaneous balance was reported in the latest Accounting export.</li>
+              <li><strong>Why is my Library status on HOLD?</strong> One or more unreturned books or unpaid fines are still linked to your Student ID.</li>
+              <li><strong>Why was my QR slip rejected during verification?</strong> A department updated or placed a HOLD after the slip was issued; re-check your status once resolved.</li>
+            </ul>
+          </details>
         </div>
 
         <!-- Student Clearance Display Card -->
