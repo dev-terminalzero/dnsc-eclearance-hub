@@ -171,6 +171,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_SENSITIVE_PREFIXES = ("/auth/", "/students/", "/clearance/status/", "/reports/")
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(self), microphone=()"
+    )
+    if request.url.path.startswith(_SENSITIVE_PREFIXES):
+        response.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=86400")
+    return response
+
 static_dir = Path(__file__).parent.parent / "static"
 if static_dir.exists():
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
@@ -232,6 +250,24 @@ def get_current_staff(
 # ---------------------------------------------------------------------------
 # Session Auth (browser UI)
 # ---------------------------------------------------------------------------
+@app.get("/auth/demo-accounts")
+def get_demo_accounts():
+    """Return demo quick-fill credentials only when DEMO_MODE is enabled."""
+    if not settings.DEMO_MODE:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demo accounts endpoint is disabled.",
+        )
+    return {
+        "accounts": {
+            "registrar_admin": os.getenv("STAFF_PASSWORD_REGISTRAR_ADMIN", "RegAdmin!2025"),
+            "library_staff": os.getenv("STAFF_PASSWORD_LIBRARY_STAFF", "LibPass!2025"),
+            "accounting_staff": os.getenv("STAFF_PASSWORD_ACCOUNTING_STAFF", "AccPass!2025"),
+            "osa_officer": os.getenv("STAFF_PASSWORD_OSA_OFFICER", "OsaPass!2025"),
+        }
+    }
+
+
 @app.post("/auth/login")
 def login(payload: LoginPayload, request: Request, db: Session = Depends(get_db)):
     login_rate_limiter.check(f"login:{client_ip(request)}")

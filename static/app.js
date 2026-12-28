@@ -1,3 +1,22 @@
+// --- LAZY ASSET LOADER (Performance: defer 128KB jsQR until needed) ---
+      let _jsqrLoadPromise = null;
+      function ensureJsQRLoaded() {
+        if (typeof window.jsQR !== "undefined") return Promise.resolve();
+        if (_jsqrLoadPromise) return _jsqrLoadPromise;
+        _jsqrLoadPromise = new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "/static/jsQR.min.js?v=1";
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => {
+            _jsqrLoadPromise = null;
+            reject(new Error("Failed to load QR scanner library."));
+          };
+          document.head.appendChild(s);
+        });
+        return _jsqrLoadPromise;
+      }
+
 // --- SESSION STATE ---
       let currentAuth = null;
       let lastGeneratedToken = "";
@@ -121,12 +140,22 @@
         }
       }
       let demoModeEnabled = false;
+      let demoAccounts = {};
       (async function loadServerConfig() {
         try {
           const resp = await fetch("/health");
           if (resp.ok) {
             const data = await resp.json();
             demoModeEnabled = Boolean(data.demo_mode);
+            if (demoModeEnabled) {
+              const demoResp = await fetch("/auth/demo-accounts");
+              if (demoResp.ok) {
+                const demoData = await demoResp.json();
+                demoAccounts = demoData.accounts || {};
+              } else {
+                demoModeEnabled = false;
+              }
+            }
             const block = document.getElementById("demoQuickFillBlock");
             if (block) block.style.display = demoModeEnabled ? "block" : "none";
           }
@@ -154,18 +183,9 @@
         const val = document.getElementById("quickFillSelect").value;
         const u = document.getElementById("loginUsername");
         const p = document.getElementById("loginPassword");
-        if (val === "registrar_admin") {
-          u.value = "registrar_admin";
-          p.value = "RegAdmin!2025";
-        } else if (val === "library_staff") {
-          u.value = "library_staff";
-          p.value = "LibPass!2025";
-        } else if (val === "accounting_staff") {
-          u.value = "accounting_staff";
-          p.value = "AccPass!2025";
-        } else if (val === "osa_officer") {
-          u.value = "osa_officer";
-          p.value = "OsaPass!2025";
+        if (demoModeEnabled && Object.prototype.hasOwnProperty.call(demoAccounts, val)) {
+          u.value = val;
+          p.value = demoAccounts[val];
         }
       }
 
@@ -506,6 +526,9 @@
         } else {
           const matchBtn = document.querySelector(`.tab-btn[onclick*="'${tabId}'"]`);
           if (matchBtn) matchBtn.classList.add("active");
+        }
+        if (window.location.hash !== `#${tabId}`) {
+          history.replaceState(null, "", `#${tabId}`);
         }
 
         // Hybrid Auto-Refresh Lifecycle
@@ -1533,3 +1556,36 @@ function filterQueueTable() {
             : `${totalCount} pending`;
         }
       }
+
+      // --- SPA UX: Graceful 401 session expiry, Esc modal close, & hash routing ---
+      function handleSessionExpired() {
+        currentAuth = null;
+        sessionStorage.removeItem("dnsc_auth");
+        if (typeof updateSessionUI === "function") updateSessionUI();
+        if (typeof showReactiveToast === "function") {
+          showReactiveToast("Session expired — please sign in again.", "warning");
+        }
+        if (typeof openLoginModal === "function") openLoginModal();
+      }
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          document.querySelectorAll(".modal.active, .modal-overlay.active").forEach((m) => {
+            m.classList.remove("active");
+          });
+        }
+      });
+
+      window.addEventListener("DOMContentLoaded", () => {
+        const hashTab = (window.location.hash || "").replace("#", "");
+        if (hashTab && document.getElementById(hashTab)) {
+          showTab(hashTab);
+        }
+      });
+
+      window.addEventListener("hashchange", () => {
+        const hashTab = (window.location.hash || "").replace("#", "");
+        if (hashTab && document.getElementById(hashTab)) {
+          showTab(hashTab);
+        }
+      });
