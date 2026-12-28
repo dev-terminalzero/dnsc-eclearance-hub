@@ -123,10 +123,18 @@ python scheduler.py --interval 300
 ---
 
 ### 7. Running the Automated Test Suite
-- Run the full pytest suite (47 unit, integration, trap, and security tests):
+- Run the full pytest suite (60+ unit, integration, trap, and security tests):
 ```powershell
 python -m pytest -v
 
 ```
+
+---
+
+## 8. Database Migrations, Frontend Layout & Deployment
+- **Alembic migrations:** Run `alembic upgrade head` before starting against a new or existing database.
+- **Demo quick-fill toggle:** Set `DEMO_MODE=false` in `.env` to hide the one-click demo credential selector on the staff login modal (exposed via `GET /health`).
+- **Frontend assets:** Zero-build static client split into `static/index.html`, `static/styles.css`, and `static/app.js`.
+- **Docker:** Build and start the Hub API with `docker compose up --build` (runs `alembic upgrade head` automatically on boot).
 
 ---

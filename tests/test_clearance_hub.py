@@ -1076,6 +1076,21 @@ def test_poll_registrar_false_skips_upstream(monkeypatch):
     assert resp.json()["registrar"]["skipped"] is True
 
 
+def test_rate_limiter_blocks_excess_requests():
+    from fastapi import HTTPException
+    from security.rate_limit import SlidingWindowRateLimiter
+
+    limiter = SlidingWindowRateLimiter(max_requests=2, window_seconds=60)
+    limiter.check("client-1")
+    limiter.check("client-1")
+    with pytest.raises(HTTPException) as exc_info:
+        limiter.check("client-1")
+    assert exc_info.value.status_code == 429
+    assert "Retry-After" in exc_info.value.headers
+    # Different key is unaffected.
+    limiter.check("client-2")
+
+
 def test_health_exposes_demo_mode():
     resp = client.get("/health")
     assert resp.status_code == 200
