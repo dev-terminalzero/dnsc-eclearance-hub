@@ -1,0 +1,19 @@
+services:
+  hub:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/dnsc_hub.db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
+      STARTER_HMAC_KEY: ${STARTER_HMAC_KEY:-change-me-in-production}
+      REGISTRAR_API_URL: ${REGISTRAR_API_URL:-http://127.0.0.1:8001/api/v1/students}
+      REGISTRAR_API_KEY: ${REGISTRAR_API_KEY:-change-me-in-production}
+      DROP_FOLDER_PATH: ${DROP_FOLDER_PATH:-/app/drop_folder}
+      DEMO_MODE: ${DEMO_MODE:-false}
+    volumes:
+      - hub_data:/data
+    restart: unless-stopped
+
+volumes:
+  hub_data:

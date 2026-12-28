@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional, Any
-from fastapi import FastAPI, Depends, HTTPException, status, Query, Response
+from fastapi import FastAPI, Depends, HTTPException, Request, status, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.security import (
@@ -42,6 +42,11 @@ from security.crypto import (
     mask_student_id,
 )
 from security.identity import identity_challenge_matches
+from security.rate_limit import (
+    client_ip,
+    inquiry_rate_limiter,
+    login_rate_limiter,
+)
 from security.sessions import (
     as_utc,
     create_session,
@@ -228,7 +233,8 @@ def get_current_staff(
 # Session Auth (browser UI)
 # ---------------------------------------------------------------------------
 @app.post("/auth/login")
-def login(payload: LoginPayload, db: Session = Depends(get_db)):
+def login(payload: LoginPayload, request: Request, db: Session = Depends(get_db)):
+    login_rate_limiter.check(f"login:{client_ip(request)}")
     user = db.scalar(select(StaffUser).where(StaffUser.username == payload.username))
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
@@ -346,9 +352,11 @@ def health_check(db: Session = Depends(get_db)):
 @app.get("/clearance/status/{student_id}")
 async def get_clearance_status(
     student_id: str,
+    request: Request,
     auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname for 2FA identity challenge"),
     db: Session = Depends(get_db),
 ):
+    inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
     student = db.scalar(
         select(Student).where(Student.student_id == student_id)
     )
