@@ -42,6 +42,51 @@ login_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60
 inquiry_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60)
 
 
+class LoginLockoutTracker:
+    """Per-username cooldown after consecutive failed login attempts."""
+
+    def __init__(self, max_failures: int = 5, lockout_seconds: int = 60) -> None:
+        self.max_failures = max_failures
+        self.lockout_seconds = lockout_seconds
+        self._failures: dict[str, int] = defaultdict(int)
+        self._locked_until: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def check(self, username: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            until = self._locked_until.get(username, 0.0)
+            if until > now:
+                retry_after = max(1, int(until - now))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Account temporarily locked due to repeated failed logins.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+            if username in self._locked_until:
+                del self._locked_until[username]
+                self._failures[username] = 0
+
+    def record_failure(self, username: str) -> None:
+        with self._lock:
+            self._failures[username] += 1
+            if self._failures[username] >= self.max_failures:
+                self._locked_until[username] = time.monotonic() + self.lockout_seconds
+
+    def record_success(self, username: str) -> None:
+        with self._lock:
+            self._failures.pop(username, None)
+            self._locked_until.pop(username, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._failures.clear()
+            self._locked_until.clear()
+
+
+login_lockout = LoginLockoutTracker(max_failures=5, lockout_seconds=60)
+
+
 def client_ip(request: Request) -> str:
     from core.config import settings
 

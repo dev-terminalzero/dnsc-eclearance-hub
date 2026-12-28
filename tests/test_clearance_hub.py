@@ -1091,6 +1091,26 @@ def test_rate_limiter_blocks_excess_requests():
     limiter.check("client-2")
 
 
+def test_login_lockout_tracker_blocks_after_max_failures():
+    from fastapi import HTTPException
+    from security.rate_limit import LoginLockoutTracker
+
+    tracker = LoginLockoutTracker(max_failures=3, lockout_seconds=60)
+    tracker.record_failure("alice")
+    tracker.record_failure("alice")
+    tracker.check("alice")  # not locked yet
+    tracker.record_failure("alice")
+    with pytest.raises(HTTPException) as exc_info:
+        tracker.check("alice")
+    assert exc_info.value.status_code == 429
+    assert "Retry-After" in exc_info.value.headers
+    # Different username is unaffected.
+    tracker.check("bob")
+    # Reset clears lockout.
+    tracker.record_success("alice")
+    tracker.check("alice")
+
+
 def test_security_headers_and_no_store_on_sensitive_routes():
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -1098,6 +1118,7 @@ def test_security_headers_and_no_store_on_sensitive_routes():
     assert resp.headers.get("X-Frame-Options") == "DENY"
     assert resp.headers.get("Referrer-Policy") == "no-referrer"
     assert "camera=(self)" in (resp.headers.get("Permissions-Policy") or "")
+    assert "frame-ancestors 'none'" in (resp.headers.get("Content-Security-Policy") or "")
 
     login_resp = client.post(
         "/auth/login", json={"username": "osa_officer", "password": "wrong"}
