@@ -1091,6 +1091,35 @@ def test_rate_limiter_blocks_excess_requests():
     limiter.check("client-2")
 
 
+def test_security_headers_and_no_store_on_sensitive_routes():
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+    assert resp.headers.get("Referrer-Policy") == "no-referrer"
+    assert "camera=(self)" in (resp.headers.get("Permissions-Policy") or "")
+
+    login_resp = client.post(
+        "/auth/login", json={"username": "osa_officer", "password": "wrong"}
+    )
+    assert login_resp.headers.get("Cache-Control") == "no-store"
+
+
+def test_demo_accounts_endpoint_respects_demo_mode(monkeypatch):
+    import api.main as main_module
+    from dataclasses import replace
+
+    off_settings = replace(main_module.settings, DEMO_MODE=False)
+    monkeypatch.setattr(main_module, "settings", off_settings)
+    assert client.get("/auth/demo-accounts").status_code == 404
+
+    on_settings = replace(main_module.settings, DEMO_MODE=True)
+    monkeypatch.setattr(main_module, "settings", on_settings)
+    ok = client.get("/auth/demo-accounts")
+    assert ok.status_code == 200
+    assert "osa_officer" in ok.json()["accounts"]
+
+
 def test_health_exposes_demo_mode():
     resp = client.get("/health")
     assert resp.status_code == 200

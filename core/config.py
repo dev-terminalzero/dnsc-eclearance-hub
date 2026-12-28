@@ -51,6 +51,11 @@ class Settings:
         "yes",
         "on",
     )
+    # Only trust X-Forwarded-For for rate-limiting when running behind a
+    # reverse proxy (e.g., Nginx/Cloudflare) that overwrites the header.
+    TRUST_PROXY_HEADERS: bool = os.getenv(
+        "TRUST_PROXY_HEADERS", "false"
+    ).strip().lower() in ("1", "true", "yes", "on")
 
     def __post_init__(self) -> None:
         # HS256 is the only algorithm this service understands. Refusing to

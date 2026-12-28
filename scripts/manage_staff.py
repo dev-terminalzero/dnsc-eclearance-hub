@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 from sqlalchemy import select  # noqa: E402
 
 from core.database import SessionLocal  # noqa: E402
-from core.models import OfficeType, StaffUser  # noqa: E402
+from core.models import OfficeType, StaffSession, StaffUser  # noqa: E402
 from security.crypto import hash_password  # noqa: E402
 
 
@@ -58,8 +58,16 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
             print(f"Error: user '{args.username}' not found.", file=sys.stderr)
             return 1
         user.password_hash = hash_password(args.password)
+        sessions = db.scalars(
+            select(StaffSession).where(StaffSession.username == args.username)
+        ).all()
+        for sess in sessions:
+            db.delete(sess)
         db.commit()
-        print(f"Password updated for '{args.username}'.")
+        print(
+            f"Password updated for '{args.username}' "
+            f"(revoked {len(sessions)} active session(s))."
+        )
     return 0
 
 
