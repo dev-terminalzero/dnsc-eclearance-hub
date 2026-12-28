@@ -1,4 +1,4 @@
-﻿# DNSC e-CLEARANCE HUB: ORAL DEFENSE GUIDE, DEMONSTRATION SCRIPT & PEER EVALUATIONS
+# DNSC e-CLEARANCE HUB: ORAL DEFENSE GUIDE, DEMONSTRATION SCRIPT & PEER EVALUATIONS
 **Institution:** Davao del Norte State College (DNSC), New Visayas, Panabo City, Davao del Norte 8105  
 **Academic Unit:** Institute of Computing | Department of Information Technology  
 **Capstone Track:** Track A (Enterprise Track)  
@@ -43,7 +43,7 @@ I will now turn over the presentation to Yori Mendoza to demonstrate the heterog
 "Thank you, Earl. A core challenge of this project was integrating four heterogeneous data sources across DNSC departments without risking database contamination or pipeline failure.
 
 As demonstrated on Tab 4, our ingestion pipeline handles three disparate input channels simultaneously:
-First, the upstream Registrar mock REST API running on port 8001. Our pipeline uses `httpx` to handle cursor pagination and implements an exponential backoff retry mechanism that transparently recovers from simulated transient HTTP 503 service outages without dropping student records. Students on Leave of Absence (LOA) are automatically flagged and ingested with an active Registrar hold.
+First, the upstream Registrar mock REST API running on port 8001. Our pipeline uses `httpx` to handle cursor pagination and implements a Retry-After-aware retry mechanism that transparently recovers from simulated transient HTTP 503 service outages without dropping student records. Students on Leave of Absence (LOA) are automatically flagged and ingested with an active Registrar hold.
 
 Second, the College Library system drops batch XML files accompanied by HMAC-SHA256 signature manifests. Our engine verifies the manifest digest using constant-time cryptographic comparisons before parsing the XML structure.
 
@@ -166,13 +166,13 @@ We are now open and ready for the questions of the honorable panel. Thank you ve
 * **Primary Respondent:** Jeboy Suganob / Julia June Arvasa
 * **Authoritative Answer:**  
   "Section 20 of RA 10173 mandates appropriate security measures against unauthorized disclosure of student deficiency and financial records. Our implementation enforces two technical safeguards:  
-  1. **Knowledge-Based 2FA Identity Challenge:** A student cannot query clearance records by simply typing a public Student ID. They must provide a secondary matching private factor (registered institutional email or surname). If the secondary factor fails, the system returns an HTTP 401 Unauthorized with zero deficiency data.  
+  1. **Knowledge-Based 2FA Identity Challenge:** A student cannot query clearance records by simply typing a public Student ID. They must provide a secondary private factor (registered institutional email or surname) that is matched exactly, case-insensitively; partial or substring guesses are rejected. If the secondary factor fails, the system returns an HTTP 401 Unauthorized with zero deficiency data. Staff-only surfaces (office queues, sign-off, reports, audit logs) additionally require HTTP Basic authentication and role-based authorization.
   2. **Automated State Reset Engine (`resetAllTabStates()`):** Whenever an administrative session terminates or a user navigates away, the DOM is completely cleared of student PII, preventing subsequent users on shared campus kiosks from viewing residual clearance records."
 
 ---
 
 #### Question 2 (Cryptographic Integrity & Revocation):
-**Panelist:** "If a clearance slip is signed with an HS256 JWT valid for 180 days, what prevents a student from presenting that slip after an office imposes a subsequent disciplinary or financial hold?"
+**Panelist:** "If a clearance slip is signed with an HS256 JWT valid for 30 days (configurable via `JWT_EXPIRATION_DAYS`), what prevents a student from presenting that slip after an office imposes a subsequent disciplinary or financial hold?"
 * **Primary Respondent:** Jeboy Suganob (Role 2)
 * **Authoritative Answer:**  
   "A static JWT signature only proves the token was authentic at the moment of issuance. To prevent stale credential replay, we engineered the **Live Database State Fingerprint Algorithm**:  
@@ -185,7 +185,7 @@ We are now open and ready for the questions of the honorable panel. Thank you ve
 * **Primary Respondent:** Yori Mendoza (Role 4)
 * **Authoritative Answer:**  
   "Aborting the batch on a single bad row causes Denial of Service for all valid graduating students in that batch. Conversely, silently dropping bad rows results in silent data loss where a student's obligations vanish from the ledger.  
-  Our atomic quarantine engine processes records in transactional sub-units: valid records are committed directly to `clearance_records`, while malformed rows (such as negative fines or non-existent dates) are committed to `quarantine_audit_logs`. In compliance with **NIST SP 800-92**, the audit log preserves the original source filename, raw student ID, error classification, and UTC timestamp in plain text, enabling administrators to conduct root cause analysis without data loss."
+  Our atomic quarantine engine processes records in transactional sub-units: valid records are committed directly to `clearance_records`, while malformed rows (such as negative fines or non-existent dates) are committed to `ingestion_rejections`. In compliance with **NIST SP 800-92**, the audit log preserves the original source filename, raw student ID, error classification, and UTC timestamp in plain text, enabling administrators to conduct root cause analysis without data loss."
 
 ---
 
@@ -217,7 +217,7 @@ We are now open and ready for the questions of the honorable panel. Thank you ve
 |:---|:---|:---|:---:|:---:|
 | **Earl John B. Plaza** | Systems Architect & Infrastructure Lead | FastAPI server core, SQLite WAL configuration, Pydantic schemas, Project packaging | 100% | *E. J. Plaza* |
 | **Jeboy Suganob** | Security & Cryptography Specialist | HS256 JWT clearance slip, SHA-256 DB state fingerprinting, HTTP 409 revocation engine | 100% | *J. Suganob* |
-| **Gabriel Anthony Bongcac** | Upstream APIs & RBAC Integration | Registrar REST client, exponential backoff, RBAC authorization, Nager.Date SLA engine | 100% | *G. A. Bongcac* |
+| **Gabriel Anthony Bongcac** | Upstream APIs & RBAC Integration | Registrar REST client, Retry-After retry, RBAC authorization, Nager.Date SLA engine | 100% | *G. A. Bongcac* |
 | **Yori Mendoza** | Data Ingestion & Quarantine Pipeline | HMAC-SHA256 file verification, XML/CSV parsers, 10 anomaly quarantine traps | 100% | *Y. Mendoza* |
 | **Julia June Arvasa** | Frontend, QA Suite & Documentation | Single-Page Web Client, `resetAllTabStates()` engine, 22-test Pytest suite, ReportLab PDF generators | 100% | *J. J. Arvasa* |
 

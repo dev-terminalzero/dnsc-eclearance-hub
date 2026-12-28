@@ -22,7 +22,12 @@ def hash_password(plain_password: str) -> str:
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     pre_hashed = hashlib.sha256(plain_password.encode("utf-8")).hexdigest().encode("ascii")
-    return bcrypt.checkpw(pre_hashed, hashed_password.encode("ascii"))
+    try:
+        return bcrypt.checkpw(pre_hashed, hashed_password.encode("ascii"))
+    except (ValueError, TypeError):
+        # A malformed/unknown hash format must fail closed as "wrong password",
+        # not surface as a 500 Internal Server Error.
+        return False
 
 
 def verify_drop_file_manifest(file_path: Path, manifest_path: Path) -> bytes:
@@ -86,7 +91,9 @@ def generate_clearance_slip_token(
         "prog": program,
         "fp": state_fingerprint,
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(days=30)).timestamp()),
+        "exp": int(
+            (now + timedelta(days=settings.JWT_EXPIRATION_DAYS)).timestamp()
+        ),
         "iss": "DNSC_ECLEARANCE_HUB",
     }
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)

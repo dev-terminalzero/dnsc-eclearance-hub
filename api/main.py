@@ -1,3 +1,5 @@
+import logging
+import os
 import re
 import csv
 import io
@@ -5,20 +7,27 @@ import xml.etree.ElementTree as StdET
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, Any
 from fastapi import FastAPI, Depends, HTTPException, status, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse, FileResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.responses import FileResponse
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBasic,
+    HTTPBasicCredentials,
+    HTTPBearer,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session, selectinload
+from core.config import JWT_SECRET_IS_EPHEMERAL, settings
 from core.database import Base, engine, get_db, SessionLocal
 from core.models import (
     Student,
     ClearanceRecord,
+    StaffSession,
     StaffUser,
     IngestionRejectionLog,
     OfficeType,
@@ -31,9 +40,10 @@ from security.crypto import (
     decode_clearance_slip_token,
     compute_state_fingerprint,
     mask_student_id,
-    SecurityError,
 )
-from services.holidays import calculate_clearance_deadline
+from security.identity import identity_challenge_matches
+from security.sessions import as_utc, create_session, get_session_staff, revoke_session
+from services.holidays import calculate_clearance_deadline, business_days_remaining
 from importers.pipeline import (
     scan_drop_folder,
     fetch_all_registrar_students,
@@ -45,15 +55,36 @@ from importers.pipeline import (
 # ---------------------------------------------------------------------------
 class SignOffPayload(BaseModel):
     student_id: str
-    remarks: Optional[str] = "Cleared through Hub UI"
+    # No default: a HOLD placed without remarks must not be recorded as
+    # "Cleared through Hub UI".
+    remarks: Optional[str] = None
     status: Optional[ClearanceStatus] = ClearanceStatus.CLEARED
 
 class VerifySlipPayload(BaseModel):
-    token: Optional[str] = None
+    token: str
+
+class LoginPayload(BaseModel):
+    username: str
+    password: str
 
 # ---------------------------------------------------------------------------
 # Initial Staff User Seeding
 # ---------------------------------------------------------------------------
+# Demo passwords are overridable through the environment so a deployment is
+# not forced to keep well-known credentials in source control.
+_STAFF_SEED_ROLES = [
+    ("osa_officer", "OSA", "OsaPass!2025", False),
+    ("library_staff", "LIBRARY", "LibPass!2025", False),
+    ("accounting_staff", "ACCOUNTING", "AccPass!2025", False),
+    ("registrar_admin", "REGISTRAR", "RegAdmin!2025", True),
+]
+
+
+def _seed_password_for(username: str, demo_password: str) -> str:
+    env_name = f"STAFF_PASSWORD_{username.upper()}"
+    return os.getenv(env_name, demo_password)
+
+
 def _seed_initial_staff() -> None:
     """Seeds the 4 default staff roles on startup if the database is fresh."""
     Base.metadata.create_all(bind=engine)
@@ -62,37 +93,48 @@ def _seed_initial_staff() -> None:
         if count == 0:
             db.add_all([
                 StaffUser(
-                    username="osa_officer",
-                    password_hash=hash_password("OsaPass!2025"),
-                    office=OfficeType.OSA,
-                    is_admin=False,
-                ),
-                StaffUser(
-                    username="library_staff",
-                    password_hash=hash_password("LibPass!2025"),
-                    office=OfficeType.LIBRARY,
-                    is_admin=False,
-                ),
-                StaffUser(
-                    username="accounting_staff",
-                    password_hash=hash_password("AccPass!2025"),
-                    office=OfficeType.ACCOUNTING,
-                    is_admin=False,
-                ),
-                StaffUser(
-                    username="registrar_admin",
-                    password_hash=hash_password("RegAdmin!2025"),
-                    office=OfficeType.REGISTRAR,
-                    is_admin=True,
-                ),
+                    username=username,
+                    password_hash=hash_password(
+                        _seed_password_for(username, demo_password)
+                    ),
+                    office=OfficeType[office],
+                    is_admin=is_admin,
+                )
+                for username, office, demo_password, is_admin in _STAFF_SEED_ROLES
             ])
             db.commit()
+
+
+def _log_security_warnings() -> None:
+    """Surfacing insecure defaults beats failing silently in a demo."""
+    logger = logging.getLogger("zenith.security")
+    if JWT_SECRET_IS_EPHEMERAL:
+        logger.warning(
+            "JWT_SECRET_KEY is not set; an ephemeral per-process signing key was "
+            "generated. Clearance slips will not survive a restart. Set "
+            "JWT_SECRET_KEY in .env for stable signing."
+        )
+    if settings.using_demo_hmac_key:
+        logger.warning(
+            "STARTER_HMAC_KEY is the public starter-kit demo key. Set a unique "
+            "key in .env before verifying real department drops."
+        )
+    if settings.using_demo_registrar_key:
+        logger.warning(
+            "REGISTRAR_API_KEY is the starter-kit demo key. Set a unique key in "
+            ".env for production."
+        )
+    logger.warning(
+        "Default staff accounts are seeded with demo passwords (override with "
+        "STAFF_PASSWORD_<USERNAME>). Change them before any real deployment."
+    )
 
 # ---------------------------------------------------------------------------
 # Application Lifespan & Instance
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _log_security_warnings()
     await run_in_threadpool(_seed_initial_staff)
     yield
 
@@ -105,7 +147,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -115,7 +157,8 @@ static_dir = Path(__file__).parent.parent / "static"
 if static_dir.exists():
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
-security_basic = HTTPBasic()
+security_basic = HTTPBasic(auto_error=False)
+security_bearer = HTTPBearer(auto_error=False)
 
 @app.get("/", include_in_schema=False)
 async def serve_index_ui():
@@ -128,18 +171,120 @@ async def serve_index_ui():
 # Auth Helpers
 # ---------------------------------------------------------------------------
 def get_current_staff(
-    credentials: HTTPBasicCredentials = Depends(security_basic),
+    basic_credentials: Optional[HTTPBasicCredentials] = Depends(security_basic),
+    bearer_credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
     db: Session = Depends(get_db),
 ) -> StaffUser:
-    stmt = select(StaffUser).where(StaffUser.username == credentials.username)
-    user = db.scalar(stmt)
-    if not user or not verify_password(credentials.password, user.password_hash):
+    """Accept either a server-issued bearer session or HTTP Basic auth.
+
+    The browser UI uses bearer sessions so it never stores the staff password;
+    scripts and curl continue to work with Basic auth.
+    """
+    if bearer_credentials is not None:
+        user = get_session_staff(db, bearer_credentials.credentials)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired session token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return user
+
+    if basic_credentials is not None:
+        user = db.scalar(
+            select(StaffUser).where(StaffUser.username == basic_credentials.username)
+        )
+        if not user or not verify_password(
+            basic_credentials.password, user.password_hash
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication credentials",
+                headers={"WWW-Authenticate": "Basic"},
+            )
+        return user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+        headers={"WWW-Authenticate": "Basic"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Session Auth (browser UI)
+# ---------------------------------------------------------------------------
+@app.post("/auth/login")
+def login(payload: LoginPayload, db: Session = Depends(get_db)):
+    user = db.scalar(select(StaffUser).where(StaffUser.username == payload.username))
+    if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Basic"},
         )
-    return user
+    session = create_session(db, user.username)
+    return {
+        "token": session.token,
+        "token_type": "bearer",
+        "expires_at": as_utc(session.expires_at).isoformat(),
+        "username": user.username,
+        "office": user.office.value,
+        "is_admin": user.is_admin,
+    }
+
+
+@app.post("/auth/logout")
+def logout(
+    bearer_credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: Session = Depends(get_db),
+):
+    if bearer_credentials is not None:
+        revoke_session(db, bearer_credentials.credentials)
+    return {"status": "signed_out"}
+
+
+def _require_identity_challenge(student: Student, auth_factor: Optional[str]) -> None:
+    """401 unless the caller also knows the student's email or surname."""
+    if not identity_challenge_matches(student, auth_factor):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                "Identity verification challenge failed. Provide the student's "
+                "registered institutional email or surname."
+            ),
+        )
+
+
+def _academic_period(today: date) -> tuple[str, str]:
+    """Derive the Philippine academic year (June-May) and semester label."""
+    start_year = today.year if today.month >= 6 else today.year - 1
+    academic_year = f"{start_year}-{start_year + 1}"
+    if today.month in (6, 7, 8, 9, 10):
+        semester = "First Semester"
+    elif today.month in (11, 12, 1, 2, 3):
+        semester = "Second Semester"
+    else:
+        semester = "Summer Term"
+    return academic_year, semester
+
+
+def _iso_from_timestamp(value: Any) -> Optional[str]:
+    """Best-effort ISO conversion for JWT timestamp claims."""
+    if value is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(value), tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def _csv_safe(value: Any) -> str:
+    """Neutralize spreadsheet formula injection in exported CSV cells."""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
 
 def _extract_amount_due(remarks: Optional[str]) -> float:
     """Extracts monetary dues (fines or balances) embedded in hold remarks."""
@@ -179,7 +324,11 @@ def _fetch_student_with_records(db: Session, student_id: str) -> Student | None:
 @app.get("/health")
 def health_check(db: Session = Depends(get_db)):
     student_count = db.scalar(select(func.count()).select_from(Student)) or 0
-    return {"status": "healthy", "golden_record_students": student_count}
+    return {
+        "status": "healthy",
+        "golden_record_students": student_count,
+        "demo_mode": settings.DEMO_MODE,
+    }
 
 @app.get("/clearance/status/{student_id}")
 async def get_clearance_status(
@@ -193,23 +342,10 @@ async def get_clearance_status(
     if not student:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student record not found")
 
-    # Enforce Knowledge-Based 2FA Challenge under RA 10173 if supplied
-    if auth_factor:
-        norm_factor = auth_factor.strip().lower()
-        stud_email = getattr(student, "email", None) or ""
-        email_match = bool(stud_email and stud_email.strip().lower() == norm_factor)
-        stud_full_name = getattr(student, "full_name", None) or getattr(student, "name", "") or ""
-        name_tokens = [tok.strip(",. ").lower() for tok in re.split(r"[\s,.]+", stud_full_name) if tok.strip(",. ")]
-        name_match = (
-            norm_factor in name_tokens
-            or norm_factor == stud_full_name.strip().lower()
-            or norm_factor in stud_full_name.strip().lower()
-        )
-        if not (email_match or name_match):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Identity verification challenge failed. Provided institutional email or surname does not match student records.",
-            )
+    # Knowledge-Based Identity Challenge: a Student ID alone is not enough to
+    # disclose a clearance record. The caller must also present the student's
+    # registered email or surname (exact match).
+    _require_identity_challenge(student, auth_factor)
 
     records = db.scalars(
         select(ClearanceRecord).where(ClearanceRecord.student_id == student.student_id)
@@ -219,10 +355,14 @@ async def get_clearance_status(
         (r.office.value if hasattr(r.office, "value") else str(r.office)): r for r in records
     }
 
+    academic_year, semester = _academic_period(date.today())
+
     # Calculate statutory SLA compliance target date (10 business days via Nager.Date API)
+    days_remaining = 10
     try:
         deadline = await calculate_clearance_deadline(date.today(), business_days=10)
         deadline_str = deadline.isoformat() if hasattr(deadline, "isoformat") else str(deadline)
+        days_remaining = await business_days_remaining(deadline)
     except Exception:
         import datetime as _dt
         deadline_str = (date.today() + _dt.timedelta(days=14)).isoformat()
@@ -313,18 +453,24 @@ async def get_clearance_status(
         "clearance_slip_token": clearance_token,
         "target_completion_date": deadline_str,
         "clearance_deadline": deadline_str,
-        "business_days_remaining": 10,
+        "business_days_remaining": days_remaining,
         "offices": office_views,
         "clearances": clearances_compat,
-        "academic_year": "2026-2027",
-        "semester": "First Semester",
+        "academic_year": academic_year,
+        "semester": semester,
     }
 
 @app.get("/students/{student_id}/clearance")
-async def get_student_clearance(student_id: str, db: Session = Depends(get_db)):
+async def get_student_clearance(
+    student_id: str,
+    auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname"),
+    db: Session = Depends(get_db),
+):
     student = await run_in_threadpool(_fetch_student_with_records, db, student_id)
     if not student:
         raise HTTPException(status_code=404, detail=f"Student ID '{student_id}' not found.")
+
+    _require_identity_challenge(student, auth_factor)
 
     records_by_office = {r.office: r for r in student.clearance_records}
     office_views = []
@@ -366,13 +512,24 @@ async def get_student_clearance(student_id: str, db: Session = Depends(get_db)):
 
     deadline = await calculate_clearance_deadline(date.today(), business_days=10)
     deadline_str = deadline.isoformat() if hasattr(deadline, "isoformat") else str(deadline)
+    days_remaining = await business_days_remaining(deadline)
+
+    full_name = student.full_name or ""
+    if "," in full_name:
+        last_name_part, first_part = full_name.split(",", 1)
+        first_name = first_part.strip().split()[0] if first_part.strip() else ""
+        last_name = last_name_part.strip()
+    else:
+        name_parts = full_name.split()
+        first_name = name_parts[0] if name_parts else ""
+        last_name = name_parts[-1] if name_parts else ""
 
     return {
         "student_id": student.student_id,
         "masked_id": mask_student_id(student.student_id),
         "full_name": student.full_name,
-        "first_name": student.full_name.split()[0] if student.full_name else "",
-        "last_name": student.full_name.split()[-1] if student.full_name else "",
+        "first_name": first_name,
+        "last_name": last_name,
         "program": student.program_code,
         "year_level": student.year_level,
         "is_enrolled": getattr(student, "is_enrolled", True),
@@ -381,17 +538,22 @@ async def get_student_clearance(student_id: str, db: Session = Depends(get_db)):
         "is_fully_cleared": is_fully_cleared,
         "target_completion_date": deadline_str,
         "clearance_deadline": deadline_str,
-        "business_days_remaining": 10,
+        "business_days_remaining": days_remaining,
         "offices": office_views,
         "clearance_slip_token": slip_token,
     }
 
 
 @app.get("/students/{student_id}/hold-summary")
-def get_student_hold_summary(student_id: str, db: Session = Depends(get_db)):
+def get_student_hold_summary(
+    student_id: str,
+    auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname"),
+    db: Session = Depends(get_db),
+):
     student = db.scalar(select(Student).where(Student.student_id == student_id))
     if not student:
         raise HTTPException(status_code=404, detail=f"Student {student_id} not found")
+    _require_identity_challenge(student, auth_factor)
     records = db.scalars(select(ClearanceRecord).where(ClearanceRecord.student_id == student_id)).all()
     pending_count = sum(1 for r in records if r.status != ClearanceStatus.CLEARED)
     return {
@@ -427,9 +589,18 @@ def get_office_queue(
     )
     records = db.scalars(stmt).all()
 
+    # One query for all referenced students instead of one query per row.
+    student_ids = {r.student_id for r in records}
+    students = {
+        s.student_id: s
+        for s in db.scalars(
+            select(Student).where(Student.student_id.in_(student_ids))
+        ).all()
+    } if student_ids else {}
+
     items = []
     for r in records:
-        stu = db.scalar(select(Student).where(Student.student_id == r.student_id))
+        stu = students.get(r.student_id)
         amt = _extract_amount_due(r.remarks)
         items.append({
             "student_id": r.student_id,
@@ -439,7 +610,7 @@ def get_office_queue(
             "office": target_office.value,
             "status": r.status.value,
             "hold_reason": r.remarks or "Active hold",
-            "amount_due": f"{amt:.2f}",
+            "amount_due": round(amt, 2),
             "updated_by": r.updated_by,
             "updated_at": r.updated_at.isoformat() if r.updated_at else None,
         })
@@ -464,12 +635,22 @@ def staff_sign_off(
     if not student:
         raise HTTPException(status_code=404, detail=f"Student {payload.student_id} not found in Golden Record")
 
+    new_status = payload.status or ClearanceStatus.CLEARED
+    remarks = payload.remarks
+    if remarks is None:
+        # Never record a hold as "cleared"; use a neutral audit remark instead.
+        remarks = (
+            f"Cleared by {staff.username} via Hub UI"
+            if new_status == ClearanceStatus.CLEARED
+            else f"Hold placed by {staff.username}"
+        )
+
     upsert_clearance(
         db=db,
         student_id=payload.student_id,
         office=target_office,
-        status=payload.status or ClearanceStatus.CLEARED,
-        remarks=payload.remarks,
+        status=new_status,
+        remarks=remarks,
         updated_by=staff.username,
     )
     db.commit()
@@ -479,18 +660,19 @@ def staff_sign_off(
         "student_id": payload.student_id,
         "masked_id": mask_student_id(payload.student_id),
         "office": target_office.value,
-        "new_status": "CLEARED",
+        "new_status": new_status.value,
+        "remarks": remarks,
         "cleared_by": staff.username,
     }
 
+# POST-only: a clearance token must never travel in a URL query string,
+# where it would be captured by browser history, Referer headers and logs.
 @app.post("/verify-slip")
-@app.get("/verify-slip")
 def verify_clearance_slip(
-    payload: Optional[VerifySlipPayload] = None,
-    token: Optional[str] = Query(None),
+    payload: VerifySlipPayload,
     db: Session = Depends(get_db),
 ):
-    actual_token = (payload.token if payload and payload.token else None) or token
+    actual_token = payload.token
     if not actual_token:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Token is required")
 
@@ -503,6 +685,11 @@ def verify_clearance_slip(
         )
 
     student_id = claims.get("sub")
+    if not student_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cryptographic Verification Failed: token is missing the student subject",
+        )
     stmt = select(ClearanceRecord).where(ClearanceRecord.student_id == student_id)
     records = db.scalars(stmt).all()
 
@@ -529,8 +716,8 @@ def verify_clearance_slip(
         "masked_id": mask_student_id(student_id),
         "student_name": claims.get("name", "Unknown"),
         "program": claims.get("prog", claims.get("program", "Unknown")),
-        "issued_at": datetime.fromtimestamp(claims.get("iat", 0), tz=timezone.utc).isoformat() if claims.get("iat") else date.today().isoformat(),
-        "expires_at": datetime.fromtimestamp(claims.get("exp", 0), tz=timezone.utc).isoformat() if claims.get("exp") else date.today().isoformat(),
+        "issued_at": _iso_from_timestamp(claims.get("iat")) or date.today().isoformat(),
+        "expires_at": _iso_from_timestamp(claims.get("exp")) or date.today().isoformat(),
         "state_fingerprint": live_fp,
     }
 
@@ -557,13 +744,14 @@ def get_quarantine_log(
 
 @app.get("/admin/audit-logs")
 def get_clearance_audit_logs(
+    limit: int = Query(200, ge=1, le=1000),
     staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ):
     if not staff.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     records = db.scalars(
-        select(ClearanceRecord).order_by(ClearanceRecord.updated_at.desc())
+        select(ClearanceRecord).order_by(ClearanceRecord.updated_at.desc()).limit(limit)
     ).all()
     trail = [
         {
@@ -587,8 +775,21 @@ async def trigger_import_pipeline(
 ):
     if not staff.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    raw_students = await fetch_all_registrar_students()
-    reg_stats = await run_in_threadpool(process_registrar_records, db, raw_students)
+
+    raw_students: list = []
+    reg_error: Optional[str] = None
+    if poll_registrar:
+        try:
+            raw_students = await fetch_all_registrar_students()
+            reg_stats = await run_in_threadpool(process_registrar_records, db, raw_students)
+        except Exception as exc:
+            # An upstream outage must not abort the drop-folder scan; report it
+            # in the response instead of failing the whole request.
+            reg_error = str(exc)
+            reg_stats = {"error": reg_error}
+    else:
+        reg_stats = {"skipped": True}
+
     drop_stats = await run_in_threadpool(scan_drop_folder, db)
     total_holds = db.scalar(
         select(func.count()).select_from(ClearanceRecord).where(ClearanceRecord.status != ClearanceStatus.CLEARED)
@@ -601,19 +802,26 @@ async def trigger_import_pipeline(
         select(func.count()).select_from(ClearanceRecord).where(ClearanceRecord.office == OfficeType.ACCOUNTING)
     ) or 0
 
+    # The pipeline reports {"processed": n, "rejected": m} per file. Key the
+    # totals off the actual contract instead of the legacy "ingested" names.
     lib_processed = sum(
-        v.get("records_processed", v.get("ingested", 0))
-        for k, v in drop_stats.items()
-        if "lib" in k.lower()
+        v.get("processed", 0) for k, v in drop_stats.items() if k.lower().endswith(".xml")
     )
     acc_processed = sum(
-        v.get("records_processed", v.get("ingested", 0))
-        for k, v in drop_stats.items()
-        if "acc" in k.lower()
+        v.get("processed", 0) for k, v in drop_stats.items() if k.lower().endswith(".csv")
     )
-    lib_count = lib_processed if lib_processed > 0 else (drop_stats.get("library", {}).get("ingested", drop_stats.get("library", {}).get("records_processed", 0)) or total_lib)
-    acc_count = acc_processed if acc_processed > 0 else (drop_stats.get("accounting", {}).get("ingested", drop_stats.get("accounting", {}).get("records_processed", 0)) or total_acc)
-    reg_count = reg_stats.get("synced", reg_stats.get("imported", len(raw_students)))
+    lib_rejected = sum(
+        v.get("rejected", 0) for k, v in drop_stats.items() if k.lower().endswith(".xml")
+    )
+    acc_rejected = sum(
+        v.get("rejected", 0) for k, v in drop_stats.items() if k.lower().endswith(".csv")
+    )
+    # If the files were already moved to processed/ on an earlier run, fall
+    # back to the persisted totals so the admin UI still shows meaningful data.
+    lib_count = lib_processed if lib_processed > 0 else total_lib
+    acc_count = acc_processed if acc_processed > 0 else total_acc
+    reg_count = reg_stats.get("processed", 0) if not reg_error else 0
+    reg_rejected = reg_stats.get("rejected", 0) if not reg_error else 0
     hold_summary = {}
     for off in OfficeType:
         cnt = db.scalar(
@@ -628,28 +836,44 @@ async def trigger_import_pipeline(
         "registrar": {
             "imported_count": reg_count,
             "synced": reg_count,
+            "rejected_count": reg_rejected,
             "total_fetched": len(raw_students),
+            "error": reg_error,
+            "skipped": bool(reg_stats.get("skipped")),
         },
         "library": {
             "records_processed": lib_count,
             "ingested": lib_count,
+            "rejected": lib_rejected,
         },
         "accounting": {
             "records_processed": acc_count,
             "ingested": acc_count,
+            "rejected": acc_rejected,
         },
+        "drop_folder": drop_stats,
         "total_students": total_students,
         "total_library": total_lib,
         "total_accounting": total_acc,
         "total_holds": total_holds,
         "hold_summary_by_office": hold_summary,
     }
+def _require_report_access(staff: StaffUser) -> None:
+    if not staff.is_admin and staff.office != OfficeType.REGISTRAR:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registrar or administrator privileges required",
+        )
+
+
 @app.get("/reports/clearance-summary")
 @app.get("/reports/registrar")
 def export_reports(
     format: str = Query("json", pattern="^(json|csv|xml)$"),
+    staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ):
+    _require_report_access(staff)
     students = db.scalars(
         select(Student).options(selectinload(Student.clearance_records)).order_by(Student.student_id)
     ).all()
@@ -668,9 +892,11 @@ def export_reports(
         })
     if format == "csv":
         out = io.StringIO()
-        w = csv.DictWriter(out, fieldnames=["student_id", "masked_id", "name", "program", "year_level", "status", "fully_cleared"])
+        fieldnames = ["student_id", "masked_id", "name", "program", "year_level", "status", "fully_cleared"]
+        w = csv.DictWriter(out, fieldnames=fieldnames)
         w.writeheader()
-        w.writerows(records)
+        for r in records:
+            w.writerow({k: _csv_safe(r[k]) for k in fieldnames})
         return Response(content="\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=dnsc_clearance_summary_2026.csv"})
     if format == "xml":
         root = StdET.Element("ClearanceReport")

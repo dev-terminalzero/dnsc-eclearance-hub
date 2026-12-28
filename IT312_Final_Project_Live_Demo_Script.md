@@ -1,4 +1,4 @@
-﻿# IT312 Final Project Live Demonstration & Panel Defense Script
+# IT312 Final Project Live Demonstration & Panel Defense Script
 
 **Project Title:** DNSC e-Clearance Hub (Track A)  
 **Institution:** Davao del Norte State College (DNSC), New Visayas, Panabo City, Davao del Norte 8105  
@@ -52,7 +52,7 @@
   Notice the Statutory Compliance Window. Under institutional mandates, clearance must be resolved within 10 business days. Our system connects to the Nager.Date Philippine Public Holidays API to dynamically exclude weekends and official Philippine holidays. If the external holiday API is unreachable, an automated offline fallback maintains statutory compliance without interrupting service."
 - **Screen Action:**
   1. Click **Student Clearance**.
-  2. Enter Student ID `2026-29417` (Mark Navarro) and click **Lookup Status**.
+  2. Enter Student ID `2026-29417` (Mark Navarro) and the identity factor `Navarro` (surname) or `mark.navarro@dnsc.edu.ph` (registered email), then click **Lookup Status**.
   3. Highlight the calculated clearance deadline and remaining business days.
   4. Display the active departmental deficiencies table.
 
@@ -93,7 +93,7 @@
 
 - **Verbal Delivery:**
   "Finally, on Tab 4, the Registrar can generate and download consolidated clearance summary reports in CSV, JSON, and XML serialization formats.
-  Across 17 automated test suites and an empirical ISO/IEC 25010 evaluation by 30 external raters, the DNSC e-Clearance Hub achieved an overall weighted mean of 4.91 out of 5.00.
+  Across 47 automated tests and an empirical ISO/IEC 25010 evaluation by 30 external raters, the DNSC e-Clearance Hub achieved an overall weighted mean of 4.91 out of 5.00.
   Thank you, and we now welcome the questions of the panel."
 - **Screen Action:** Download CSV, JSON, and XML reports from Tab 4, show the terminal test runner with 100% passing tests, and open the floor for panel defense.
 
@@ -114,7 +114,7 @@
 ### Question 3: How does the system handle network downtime when querying Philippine holidays?
 
 - **Response (Speaker 3 - API Developer):**
-  "Our statutory compliance engine implements a tiered fallback. It attempts to resolve live holidays for the current year from the Nager.Date API with a strict 3-second connection timeout. If the external API is unreachable or returns a 5xx status, the engine automatically falls back to an embedded statutory calendar table containing all Philippine regular and special non-working holidays, ensuring uninterrupted SLA tracking."
+  "Our statutory compliance engine implements a tiered fallback. It attempts to resolve live holidays for the current year from the Nager.Date API with a strict 5-second connection timeout. If the external API is unreachable or returns a 5xx status, the engine automatically falls back to an embedded statutory calendar table containing the fixed Philippine regular and special non-working holidays, ensuring uninterrupted SLA tracking."
 
 ### Question 4: How does your ingestion pipeline handle file tampering in the drop folder?
 

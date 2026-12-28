@@ -19,33 +19,46 @@ The DNSC e-Clearance Hub integrates data across four institutional offices:
 
 ## 2. Environment Variables
 
-Configure your local environment by copying `.env.example` to `.env`:
+Copy `.env.example` to `.env`. `core/config.py` loads it automatically on startup
+(thanks to `python-dotenv`), so exporting variables manually is optional.
 
 | Variable | Description |
 | :--- | :--- |
 | DATABASE_URL | SQLite connection URL (WAL mode enabled automatically) |
-| JWT_SECRET_KEY | Cryptographic secret key for HS256 clearance slip signatures |
-| JWT_ALGORITHM | Algorithm header for clearance tokens (HS256) |
+| JWT_SECRET_KEY | HS256 signing key for clearance slips. If unset, a random per-process key is generated and a warning is logged (slips do not survive a restart). |
+| JWT_ALGORITHM | Token algorithm header. Only `HS256` is accepted. |
+| JWT_EXPIRATION_DAYS | Slip validity in days (default `30`). |
 | STARTER_HMAC_KEY | Shared secret key for verifying CSV and XML drop manifests |
-| REGISTRAR_API_URL | Upstream Registrar REST API endpoint URL |
+| REGISTRAR_API_URL | Registrar collection endpoint. Must include the path (the client appends `?page=...&size=...`). |
 | REGISTRAR_API_KEY | Authentication key sent via `X-API-Key` header |
 | DROP_FOLDER_PATH | Local directory containing HMAC-signed batch drops |
 | NAGER_DATE_BASE_URL | Nager.Date API endpoint for Philippine public holidays |
+| CORS_ALLOW_ORIGINS | Comma-separated browser origins allowed to call the API with credentials |
+| STAFF_PASSWORD_\<USERNAME\> | Optional override for a seeded staff account password |
 
 > **Security Note:** Never commit your live `.env` file to source control.
+> The starter-kit HMAC/Registrar keys and staff passwords are public demo
+> values; override them before any real deployment.
+
+### Public student inquiry
+
+`GET /clearance/status/{student_id}` and `GET /students/{student_id}/clearance`
+require a knowledge factor: the student's registered email **or** surname,
+matched exactly. Staff endpoints (queues, sign-off, reports, audit logs)
+require HTTP Basic authentication and role-based authorization.
 
 ---
 
 ## 3. Installation & Setup
 
 ### Prerequisites
-- Python 3.12 (64-bit)
-- PowerShell (Windows 10/11)
+- Python 3.11 or newer (64-bit)
+- PowerShell (Windows 10/11) for the one-click launcher; any shell works for the manual steps
 
 ### Setup Virtual Environment
 
 ```powershell
-py -3.12 -m venv .venv
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
@@ -110,7 +123,7 @@ python scheduler.py --interval 300
 ---
 
 ### 7. Running the Automated Test Suite
-- Run the full pytest suite (22 unit, integration, and trap tests):
+- Run the full pytest suite (47 unit, integration, trap, and security tests):
 ```powershell
 python -m pytest -v
 
