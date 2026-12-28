@@ -45,6 +45,7 @@ from security.identity import identity_challenge_matches
 from security.rate_limit import (
     client_ip,
     inquiry_rate_limiter,
+    login_lockout,
     login_rate_limiter,
 )
 from security.sessions import (
@@ -183,6 +184,10 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault(
         "Permissions-Policy", "camera=(self), microphone=()"
     )
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+    )
     if request.url.path.startswith(_SENSITIVE_PREFIXES):
         response.headers["Cache-Control"] = "no-store"
     elif request.url.path.startswith("/static/"):
@@ -271,12 +276,15 @@ def get_demo_accounts():
 @app.post("/auth/login")
 def login(payload: LoginPayload, request: Request, db: Session = Depends(get_db)):
     login_rate_limiter.check(f"login:{client_ip(request)}")
+    login_lockout.check(payload.username)
     user = db.scalar(select(StaffUser).where(StaffUser.username == payload.username))
     if not user or not verify_password(payload.password, user.password_hash):
+        login_lockout.record_failure(payload.username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",
         )
+    login_lockout.record_success(payload.username)
     session = create_session(db, user.username)
     return {
         "token": session.token,
@@ -520,9 +528,11 @@ async def get_clearance_status(
 @app.get("/students/{student_id}/clearance")
 async def get_student_clearance(
     student_id: str,
+    request: Request,
     auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname"),
     db: Session = Depends(get_db),
 ):
+    inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
     student = await run_in_threadpool(_fetch_student_with_records, db, student_id)
     if not student:
         raise HTTPException(status_code=404, detail=f"Student ID '{student_id}' not found.")
@@ -604,9 +614,11 @@ async def get_student_clearance(
 @app.get("/students/{student_id}/hold-summary")
 def get_student_hold_summary(
     student_id: str,
+    request: Request,
     auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname"),
     db: Session = Depends(get_db),
 ):
+    inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
     student = db.scalar(select(Student).where(Student.student_id == student_id))
     if not student:
         raise HTTPException(status_code=404, detail=f"Student {student_id} not found")
