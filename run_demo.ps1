@@ -2,9 +2,9 @@ Write-Host "==========================================================" -Foregro
 Write-Host "   DNSC e-CLEARANCE HUB - LIVE DEMONSTRATION WALKTHROUGH  " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
-# Ensure fresh drop_folder files
+# Regenerate fresh, HMAC-signed drop-folder bundles
 New-Item -ItemType Directory -Force -Path "drop_folder" | Out-Null
-Copy-Item -Path "IT312_Final_Project_Starter_Kit\drop_folder\*" -Destination "drop_folder\" -Force
+python scripts\seed_demo.py --drops-only
 
 Write-Host "`n[STEP 1] Triggering Automated Multi-Office Ingestion (R1, R5, R9, R14)..." -ForegroundColor Yellow
 Write-Host "-> Polling Registrar API (with 503 backoff) + Verifying HMAC Drop Files..."
@@ -16,7 +16,7 @@ Read-Host "Press ENTER to continue to Step 2 (Student Inquiry & Holiday Deadline
 
 Write-Host "`n[STEP 2] Querying Student 2026-29417 Clearance Status (R6, R11)..." -ForegroundColor Yellow
 # The public inquiry endpoint requires a knowledge factor (email or surname).
-$student = curl.exe -s "http://127.0.0.1:8000/students/2026-29417/clearance?auth_factor=Navarro" | ConvertFrom-Json
+$student = curl.exe -s "http://127.0.0.1:8000/students/2026-29417/clearance" -H "X-Identity-Factor: Navarro" | ConvertFrom-Json
 Write-Host "Student Name       : $($student.full_name) ($($student.program))" -ForegroundColor Green
 Write-Host "Clearance Deadline : $($student.clearance_deadline) (10 PH Business Days via Nager.Date)" -ForegroundColor Green
 Write-Host "Fully Cleared?     : $($student.is_fully_cleared)" -ForegroundColor Green
@@ -34,7 +34,7 @@ Write-Host "Success Response (200 OK): $($auth | ConvertTo-Json -Compress)" -For
 Read-Host "Press ENTER to continue to Step 4 (JWT Clearance Slip & Verification)"
 
 Write-Host "`n[STEP 4] Issuing Cryptographic Clearance Slip & Checkpoint Verification (R4, R8, R15)..." -ForegroundColor Yellow
-$cleared_student = curl.exe -s "http://127.0.0.1:8000/students/2026-29417/clearance?auth_factor=Navarro" | ConvertFrom-Json
+$cleared_student = curl.exe -s "http://127.0.0.1:8000/students/2026-29417/clearance" -H "X-Identity-Factor: Navarro" | ConvertFrom-Json
 $token = $cleared_student.clearance_slip_token
 Write-Host "Fully Cleared? : $($cleared_student.is_fully_cleared)" -ForegroundColor Green
 Write-Host "Issued JWT Slip: $token" -ForegroundColor Cyan

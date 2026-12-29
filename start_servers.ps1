@@ -15,12 +15,12 @@ $jwtBytes = New-Object byte[] 32
 $env:JWT_SECRET_KEY = [Convert]::ToBase64String($jwtBytes)
 Write-Host ">> Generated a random JWT_SECRET_KEY for this session." -ForegroundColor Cyan
 
-Write-Host ">>> Preparing drop folder..." -ForegroundColor Cyan
+Write-Host ">>> Preparing signed drop-folder bundles..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path "drop_folder" | Out-Null
-Copy-Item -Path "IT312_Final_Project_Starter_Kit\drop_folder\*" -Destination "drop_folder" -Force -Recurse
+python scripts\seed_demo.py --drops-only
 
 Write-Host ">>> Launching Mock Registrar API (Port 8001)..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "py -3.12 IT312_Final_Project_Starter_Kit\registrar_mock_api.py"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "python scripts\seed_demo.py"
 
 Start-Sleep -Seconds 2
 

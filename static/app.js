@@ -1,4 +1,22 @@
-// --- LAZY ASSET LOADER (Performance: defer 128KB jsQR until needed) ---
+// --- LAZY ASSET LOADERS (Performance: ship neither library on first paint) ---
+      let _qrcodeLoadPromise = null;
+      function ensureQRCodeLoaded() {
+        if (typeof window.QRCode !== "undefined") return Promise.resolve();
+        if (_qrcodeLoadPromise) return _qrcodeLoadPromise;
+        _qrcodeLoadPromise = new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "/static/qrcode.min.js?v=1";
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => {
+            _qrcodeLoadPromise = null;
+            reject(new Error("Failed to load the QR generator library."));
+          };
+          document.head.appendChild(s);
+        });
+        return _qrcodeLoadPromise;
+      }
+
       let _jsqrLoadPromise = null;
       function ensureJsQRLoaded() {
         if (typeof window.jsQR !== "undefined") return Promise.resolve();
@@ -152,6 +170,11 @@
               if (demoResp.ok) {
                 const demoData = await demoResp.json();
                 demoAccounts = demoData.accounts || {};
+                // The API omits roles whose password was overridden on the
+                // server, so only offer the accounts that still have a public
+                // demo password.
+                demoModeEnabled = Object.keys(demoAccounts).length > 0;
+                applyDemoAccountOptions();
               } else {
                 demoModeEnabled = false;
               }
@@ -177,6 +200,19 @@
 
       function closeLoginModal() {
         document.getElementById("loginModal").classList.remove("active");
+      }
+
+      function applyDemoAccountOptions() {
+        const select = document.getElementById("quickFillSelect");
+        if (!select) return;
+        Array.from(select.options).forEach((option) => {
+          if (
+            option.value &&
+            !Object.prototype.hasOwnProperty.call(demoAccounts, option.value)
+          ) {
+            option.remove();
+          }
+        });
       }
 
       function handleQuickFill() {
@@ -211,6 +247,8 @@
 
         const stuTableBody = document.getElementById("studentOfficeTableBody");
         if (stuTableBody) stuTableBody.innerHTML = "";
+
+        resetClearanceProgress();
 
         const qrContainer = document.getElementById("qrContainer");
         if (qrContainer) qrContainer.style.display = "none";
@@ -521,10 +559,10 @@
           .forEach((el) => el.classList.remove("active"));
         const targetPane = document.getElementById(tabId);
         if (targetPane) targetPane.classList.add("active");
-        if (ev && ev.target) {
+        if (ev && ev.target && ev.target.classList.contains("tab-btn")) {
           ev.target.classList.add("active");
         } else {
-          const matchBtn = document.querySelector(`.tab-btn[onclick*="'${tabId}'"]`);
+          const matchBtn = document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
           if (matchBtn) matchBtn.classList.add("active");
         }
         if (window.location.hash !== `#${tabId}`) {
@@ -563,6 +601,125 @@
         refreshActiveTabView("tab_switch");
       }
 
+      // --- CLEARANCE STATUS PROGRESS BAR ---
+      // Always shows all four offices in institutional order, including offices
+      // the API did not return a record for (those count as PENDING).
+      const PROGRESS_OFFICE_ORDER = ["REGISTRAR", "LIBRARY", "ACCOUNTING", "OSA"];
+
+      function progressStatusLabel(status) {
+        if (status === "CLEARED") return "Cleared";
+        if (status === "HOLD") return "On hold";
+        return "Pending";
+      }
+
+      function renderClearanceProgress(officesList) {
+        const panel = document.getElementById("clearanceProgress");
+        const track = document.getElementById("progressTrack");
+        const fill = document.getElementById("progressFill");
+        const percentEl = document.getElementById("progressPercent");
+        const summaryEl = document.getElementById("progressSummary");
+        const stepsEl = document.getElementById("progressSteps");
+        if (!panel || !track || !fill || !percentEl || !summaryEl || !stepsEl)
+          return;
+
+        const statusByOffice = new Map();
+        (officesList || []).forEach((off) => {
+          if (!off || !off.office) return;
+          statusByOffice.set(
+            String(off.office).toUpperCase(),
+            String(off.status || "PENDING").toUpperCase(),
+          );
+        });
+
+        const offices = PROGRESS_OFFICE_ORDER.map((name) => ({
+          name: name,
+          status: statusByOffice.get(name) || "PENDING",
+        }));
+        const total = offices.length;
+        const cleared = offices.filter((o) => o.status === "CLEARED").length;
+        const holds = offices.filter((o) => o.status === "HOLD").length;
+        const pending = Math.max(0, total - cleared - holds);
+        const percent = Math.round((cleared / total) * 100);
+
+        fill.style.width = percent + "%";
+        percentEl.textContent = percent + "%";
+        track.setAttribute("aria-valuenow", String(cleared));
+        track.setAttribute("aria-valuemax", String(total));
+        track.setAttribute(
+          "aria-valuetext",
+          cleared +
+            " of " +
+            total +
+            " offices cleared" +
+            (holds ? ", " + holds + " on hold" : ""),
+        );
+        panel.classList.toggle("is-complete", cleared === total);
+        panel.classList.toggle("has-holds", holds > 0);
+
+        if (cleared === total) {
+          summaryEl.textContent =
+            "All four offices have cleared this student. The signed QR clearance slip is ready.";
+        } else {
+          const parts = [cleared + " of " + total + " offices cleared"];
+          if (holds) parts.push(holds + (holds === 1 ? " hold" : " holds"));
+          if (pending)
+            parts.push(pending + (pending === 1 ? " office" : " offices") + " pending review");
+          summaryEl.textContent =
+            parts.join(" · ") +
+            ". Settle each hold with the office listed above before a QR slip can be issued.";
+        }
+
+        stepsEl.textContent = "";
+        offices.forEach((office) => {
+          const stateClass =
+            office.status === "CLEARED"
+              ? "is-cleared"
+              : office.status === "HOLD"
+                ? "is-hold"
+                : "is-pending";
+          const item = document.createElement("li");
+          item.className = "progress-step " + stateClass;
+
+          const dot = document.createElement("span");
+          dot.className = "progress-step-dot";
+          dot.setAttribute("aria-hidden", "true");
+
+          const name = document.createElement("span");
+          name.className = "progress-step-name";
+          name.textContent = office.name;
+
+          const state = document.createElement("span");
+          state.className = "progress-step-state";
+          state.textContent = progressStatusLabel(office.status);
+
+          item.append(dot, name, state);
+          stepsEl.appendChild(item);
+        });
+
+        panel.hidden = false;
+      }
+
+      function resetClearanceProgress() {
+        const panel = document.getElementById("clearanceProgress");
+        const track = document.getElementById("progressTrack");
+        const fill = document.getElementById("progressFill");
+        const percentEl = document.getElementById("progressPercent");
+        const summaryEl = document.getElementById("progressSummary");
+        const stepsEl = document.getElementById("progressSteps");
+        if (panel) {
+          panel.hidden = true;
+          panel.classList.remove("is-complete", "has-holds");
+        }
+        if (fill) fill.style.width = "0%";
+        if (percentEl) percentEl.textContent = "0%";
+        if (track) {
+          track.setAttribute("aria-valuenow", "0");
+          track.setAttribute("aria-valuetext", "No office has cleared yet");
+        }
+        if (summaryEl) summaryEl.textContent = "No clearance data loaded yet.";
+        if (stepsEl) stepsEl.textContent = "";
+      }
+
       // --- TAB 1: SEARCH STUDENT & RENDER CERTIFICATE ---
       async function searchStudent(e) {
         if (e) e.preventDefault();
@@ -575,9 +732,13 @@
           : "";
         if (!studentId || !authFactor) return;
 
+        // Never leave a previous student's progress bar on screen.
+        resetClearanceProgress();
+
         try {
           const res = await fetch(
-            `/clearance/status/${encodeURIComponent(studentId)}?auth_factor=${encodeURIComponent(authFactor)}`,
+            `/clearance/status/${encodeURIComponent(studentId)}`,
+            { headers: { "X-Identity-Factor": authFactor } },
           );
           if (!res.ok) {
             const err = await res.json();
@@ -641,6 +802,7 @@
           }
 
           const officesList = data.offices || data.clearances || [];
+          renderClearanceProgress(officesList);
 
           // Populate Web Table
           const tbody = document.getElementById("studentOfficeTableBody");
@@ -701,24 +863,30 @@
             qrContainer.style.display = "block";
             document.getElementById("jwtTokenDisplay").innerText = qrToken;
             printQRLabel.innerText = "Scan to Cryptographically Verify";
-            if (typeof QRCode !== "undefined") {
-              new QRCode(qrcodeDiv, {
-                text: qrToken,
-                width: 175,
-                height: 175,
-                colorDark: "#145a32",
-                colorLight: "#ffffff",
-                correctLevel: QRCode.CorrectLevel.M,
+            ensureQRCodeLoaded()
+              .then(() => {
+                new QRCode(qrcodeDiv, {
+                  text: qrToken,
+                  width: 175,
+                  height: 175,
+                  colorDark: "#145a32",
+                  colorLight: "#ffffff",
+                  correctLevel: QRCode.CorrectLevel.M,
+                });
+                new QRCode(printQRDiv, {
+                  text: qrToken,
+                  width: 100,
+                  height: 100,
+                  colorDark: "#000000",
+                  colorLight: "#ffffff",
+                  correctLevel: QRCode.CorrectLevel.M,
+                });
+              })
+              .catch(() => {
+                qrContainer.style.display = "none";
+                printQRLabel.innerText =
+                  "QR library unavailable — verify the slip with its token";
               });
-              new QRCode(printQRDiv, {
-                text: qrToken,
-                width: 100,
-                height: 100,
-                colorDark: "#000000",
-                colorLight: "#ffffff",
-                correctLevel: QRCode.CorrectLevel.M,
-              });
-            }
           } else {
             qrContainer.style.display = "none";
             printQRDiv.innerHTML =
@@ -858,7 +1026,7 @@
               <td>${holdDetailsHtml}</td>
               <td>${balanceHtml}</td>
               <td>
-                <button class="btn btn-success btn-sm" onclick="signOffStudent('${escapeHtml(row.student_id)}')">Sign-Off</button>
+                <button class="btn btn-success btn-sm" data-action="sign-off" data-student-id="${escapeHtml(row.student_id)}">Sign-Off</button>
               </td>
             </tr>
           `;
@@ -1358,34 +1526,6 @@
         return `<code style="font-size:0.8rem;">${escapeHtml(s)}</code>`;
       }
 
-      // --- DIRECT EXCEL REPORT DOWNLOADER ---
-      function downloadExcelReport() {
-        if (!currentAuth) {
-          alert("Staff authentication required to export summary reports.");
-          return;
-        }
-        fetch("/reports/clearance-summary?format=csv", {
-          headers: {
-            Authorization: "Bearer " + currentAuth.token
-          }
-        })
-        .then(res => {
-          if (!res.ok) throw new Error("Export failed with status " + res.status);
-          return res.blob();
-        })
-        .then(blob => {
-          const url = window.URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = "dnsc_clearance_summary_2026.csv";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          window.URL.revokeObjectURL(url);
-        })
-        .catch(err => alert("Download Error: " + err.message));
-      }
-
       async function loadQuarantineLog() {
         if (!currentAuth || !currentAuth.isAdmin) return;
         try {
@@ -1423,6 +1563,18 @@
         }
       }
 
+      function filenameFromDisposition(disposition, fallbackName) {
+        if (!disposition) return fallbackName;
+        const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+        if (!match || !match[1]) return fallbackName;
+        const raw = match[1].trim();
+        try {
+          return decodeURIComponent(raw);
+        } catch (e) {
+          return raw;
+        }
+      }
+
       function exportReport(fmt) {
         if (!currentAuth) {
           alert("Staff authentication required to export summary reports.");
@@ -1434,15 +1586,35 @@
               "Bearer " + currentAuth.token
           }
         })
-          .then(res => {
+          .then(async (res) => {
             if (!res.ok) throw new Error("Export failed with status " + res.status);
-            return res.blob();
+            return {
+              blob: await res.blob(),
+              disposition: res.headers.get("Content-Disposition"),
+              fallback: res.headers.get("X-Report-Fallback"),
+              contentType: res.headers.get("Content-Type") || "",
+            };
           })
-          .then(blob => {
+          .then(({ blob, disposition, fallback, contentType }) => {
+            let downloadName = filenameFromDisposition(
+              disposition,
+              `dnsc_clearance_summary.${fmt}`,
+            );
+            if (fallback === "csv" && /csv/i.test(contentType)) {
+              // The API produced a CSV safety copy because the PDF build failed.
+              downloadName = downloadName.replace(/\.pdf$/i, ".csv");
+              const notice =
+                "PDF export is temporarily unavailable, so a CSV copy of the report was downloaded instead.";
+              if (typeof showReactiveToast === "function") {
+                showReactiveToast(notice, "warning");
+              } else {
+                alert(notice);
+              }
+            }
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
-            a.download = `dnsc_clearance_summary_2026.${fmt}`;
+            a.download = downloadName;
             document.body.appendChild(a);
             a.click();
             a.remove();
@@ -1458,43 +1630,7 @@
 ;
 
 (function () {
-        // Gate Quarantine & Audit Logs until "Trigger Ingestion Pipeline" is clicked in the current session
-        window._pipelineTriggeredInSession = false;
-        const _origFetch = window.fetch;
-
-        window.fetch = async function (input, init) {
-          const url =
-            typeof input === "string"
-              ? input
-              : input && input.url
-                ? input.url
-                : "";
-
-          // Detect when Trigger Ingestion Pipeline is clicked
-          if (
-            url.includes("/admin/trigger-import") ||
-            url.includes("/pipeline/run")
-          ) {
-            window._pipelineTriggeredInSession = true;
-          }
-
-          // Hold back quarantine/audit log display until Trigger Ingestion Pipeline has been clicked
-          if (
-            !window._pipelineTriggeredInSession &&
-            (url.includes("/admin/quarantine-log") ||
-              url.includes("/admin/audit-logs") ||
-              url.includes("/pipeline/quarantine"))
-          ) {
-            return new Response(JSON.stringify([]), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            });
-          }
-
-          return _origFetch.apply(this, arguments);
-        };
-
-        // Ensure any button displaying "Logout" or "Log Out" is styled Red, and resets the pipeline gate on click
+        // Ensure any button displaying "Logout" or "Log Out" is styled Red.
         function enforceLogoutButtonStyle() {
           document.querySelectorAll("button, .btn").forEach((btn) => {
             const txt = (btn.textContent || "").trim().toLowerCase();
@@ -1503,12 +1639,7 @@
               btn.style.setProperty("background-color", "#a92219", "important");
               btn.style.setProperty("color", "#ffffff", "important");
               btn.style.setProperty("border-color", "#78140d", "important");
-              if (!btn.dataset.resetBound) {
-                btn.addEventListener("click", () => {
-                  window._pipelineTriggeredInSession = false;
-                });
-                btn.dataset.resetBound = "true";
-              }
+
             } else if (btn.classList.contains("btn-logout")) {
               btn.classList.remove("btn-logout");
               btn.style.removeProperty("background-color");
@@ -1647,3 +1778,95 @@ function filterQueueTable() {
           if (btn) btn.removeAttribute("aria-busy");
         }
       }
+
+// --- EVENT DELEGATION -------------------------------------------------------
+// index.html carries no inline on* handlers, so the Content-Security-Policy
+// can run with script-src 'self' and no 'unsafe-inline'. Each interactive
+// element declares intent with a data-*-action attribute and one listener per
+// event type dispatches it here.
+const CLICK_ACTIONS = {
+  "toggle-user-menu": (_el, event) => toggleUserDropdown(event),
+  "user-menu-action": () => handleDropdownAction(),
+  "show-tab": (el, event) => showTab(el.dataset.tab, event),
+  "print": () => window.print(),
+  "fast-clear": () => adminFastClearStudent(),
+  "open-login": (el) => openLoginModal(el.dataset.role || ""),
+  "close-login": () => closeLoginModal(),
+  "refresh-queue": () => loadOfficeQueue(true),
+  "clear-queue-search": () => {
+    const input = document.getElementById("queueSearchInput");
+    if (input) input.value = "";
+    filterQueueTable();
+  },
+  "pick-qr-image": (_el, event) => {
+    // The file input lives inside the drop zone; ignore its own bubbled click
+    // so opening the picker cannot re-enter this handler.
+    if (event.target && event.target.id === "qrImageInput") return;
+    const input = document.getElementById("qrImageInput");
+    if (input) input.click();
+  },
+  "load-last-token": () => loadLastGeneratedToken(),
+  "simulate-tamper": () => simulateTamperRevocation(),
+  "ingest": () => triggerIngestion(),
+  "export-report": (el) => exportReport(el.dataset.format),
+  "request-otp": () => requestEmailOtp(),
+  "verify-otp": () => verifyEmailOtp(),
+  "sign-off": (el) => signOffStudent(el.dataset.studentId),
+};
+
+const CHANGE_ACTIONS = {
+  "reload-queue": () => loadOfficeQueue(),
+  "toggle-autopoll": (el) => toggleAutoPoll(el.checked),
+  "qr-upload": (_el, event) => handleQRImageUpload(event),
+  "quick-fill": () => handleQuickFill(),
+};
+
+const INPUT_ACTIONS = {
+  "filter-queue": () => filterQueueTable(),
+};
+
+const SUBMIT_ACTIONS = {
+  "search-student": (_el, event) => searchStudent(event),
+  "verify-slip": (_el, event) => verifySlip(event),
+  "login": (_el, event) => handleLoginSubmit(event),
+};
+
+function dispatchDelegated(event, attribute, actions) {
+  const origin = event.target;
+  if (!origin || typeof origin.closest !== "function") return;
+  const el = origin.closest(`[${attribute}]`);
+  if (!el) return;
+  const handler = actions[el.getAttribute(attribute)];
+  if (handler) handler(el, event);
+}
+
+document.addEventListener("click", (event) =>
+  dispatchDelegated(event, "data-action", CLICK_ACTIONS),
+);
+document.addEventListener("change", (event) =>
+  dispatchDelegated(event, "data-change-action", CHANGE_ACTIONS),
+);
+document.addEventListener("input", (event) =>
+  dispatchDelegated(event, "data-input-action", INPUT_ACTIONS),
+);
+document.addEventListener("submit", (event) =>
+  dispatchDelegated(event, "data-submit-action", SUBMIT_ACTIONS),
+);
+
+// Drag-and-drop zone for QR images (no inline drag handlers in the markup).
+document.addEventListener("dragover", (event) => {
+  const zone = event.target.closest && event.target.closest("[data-dropzone]");
+  if (!zone) return;
+  event.preventDefault();
+  zone.style.borderColor = "var(--gold)";
+});
+document.addEventListener("dragleave", (event) => {
+  const zone = event.target.closest && event.target.closest("[data-dropzone]");
+  if (!zone) return;
+  zone.style.borderColor = "var(--primary)";
+});
+document.addEventListener("drop", (event) => {
+  const zone = event.target.closest && event.target.closest("[data-dropzone]");
+  if (!zone) return;
+  handleQRDrop(event);
+});

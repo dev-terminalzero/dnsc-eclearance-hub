@@ -1,6 +1,9 @@
+import logging
 from datetime import date, timedelta
 import httpx
 from core.config import settings
+
+logger = logging.getLogger("zenith.holidays")
 
 # Only successful API results are cached. A fallback result is deliberately
 # left uncached so a later call retries the live API instead of being pinned
@@ -53,8 +56,15 @@ async def get_ph_holidays(year: int) -> set[date]:
             resp.raise_for_status()
             for item in resp.json():
                 holidays.add(date.fromisoformat(item["date"]))
-    except Exception:
-        # Do not cache the degraded calendar; retry the live API next time.
+    except Exception as exc:
+        # Fall back to the built-in calendar, but say so: an SLA deadline
+        # computed from a degraded calendar should be visible in the logs.
+        # Do not cache the fallback; retry the live API next time.
+        logger.warning(
+            "Nager.Date unavailable for %s (%s); using the built-in PH holiday calendar.",
+            year,
+            exc,
+        )
         return _fallback_holidays(year)
 
     _HOLIDAY_CACHE[year] = holidays

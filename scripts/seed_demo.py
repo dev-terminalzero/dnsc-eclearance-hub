@@ -1,12 +1,16 @@
-"""Generate signed starter-kit drop bundles and run a mock Registrar API.
+"""Generate signed demo drop bundles and run a mock Registrar API.
 
 The payload schemas and manifest contract produced here match what
 ``importers/pipeline.py`` and ``security/crypto.py`` actually accept, so the
-generated demo data can be ingested without hand-editing.
+generated demo data can be ingested without hand-editing. Nothing in this
+script is course material: it is the first-party demo generator the launcher
+scripts and the test suite both use.
 
-Run directly to (1) write drop_folder files and (2) serve the mock API:
+Run directly to write drop files and serve the mock API:
     python scripts/seed_demo.py
+    python scripts/seed_demo.py --drops-only
 """
+import argparse
 import hashlib
 import hmac
 import json
@@ -232,6 +236,11 @@ _MASTERLIST = [
 ]
 
 
+def demo_masterlist() -> list[dict]:
+    """The Registrar master list the mock API serves (also used by tests)."""
+    return list(_MASTERLIST)
+
+
 def _student_envelope(page: int = 1, size: int = 20) -> dict:
     start = (page - 1) * size
     items = _MASTERLIST[start:start + size]
@@ -271,7 +280,29 @@ def get_registrar_masterlist(
     return _student_envelope(page, size)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Write signed demo drop bundles and optionally serve the mock Registrar API."
+    )
+    parser.add_argument(
+        "--drops-only",
+        action="store_true",
+        help="Write the signed drop bundles and exit without starting the API",
+    )
+    parser.add_argument("--port", type=int, default=8001, help="Mock Registrar API port")
+    args = parser.parse_args()
+
     generate_drop_folder_bundles()
-    print("[SRE] Starting Mock Registrar API on http://127.0.0.1:8001 (Simulating 503s on attempts 1 & 2)...")
-    uvicorn.run(mock_registrar_app, host="127.0.0.1", port=8001)
+    print(f"[seed] Signed demo drop bundles written to {settings.DROP_FOLDER_PATH}")
+    if args.drops_only:
+        return
+
+    print(
+        f"[seed] Starting Mock Registrar API on http://127.0.0.1:{args.port} "
+        "(simulating 503s on attempts 1 & 2)..."
+    )
+    uvicorn.run(mock_registrar_app, host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()

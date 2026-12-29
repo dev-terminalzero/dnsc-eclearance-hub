@@ -4,8 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DNSC e-Clearance Hub | Davao del Norte State College</title>
-    <script src="/static/qrcode.min.js?v=1" defer></script>
-    <link rel="stylesheet" href="/static/styles.css?v=2" />
+    <link rel="stylesheet" href="/static/styles.css?v=3" />
   </head>
   <body>
     <!-- Institutional Header -->
@@ -22,7 +21,7 @@
           <button
             id="userMenuBtn"
             class="user-menu-btn"
-            onclick="toggleUserDropdown(event)"
+            data-action="toggle-user-menu"
             aria-haspopup="true"
             aria-expanded="false"
           >
@@ -64,7 +63,7 @@
               <button
                 id="dropdownActionBtn"
                 class="btn btn-dropdown-action btn-dropdown-login"
-                onclick="handleDropdownAction()"
+                data-action="user-menu-action"
               >
                 Staff Sign In
               </button>
@@ -79,16 +78,16 @@
 
     <!-- Navigation Tabs -->
     <div class="nav-tabs no-print">
-      <button id="tabBtnLookup" class="tab-btn active" onclick="showTab('tab-lookup', event)">
+      <button id="tabBtnLookup" class="tab-btn active" data-action="show-tab" data-tab="tab-lookup">
         Student Clearance
       </button>
-      <button id="tabBtnOffices" class="tab-btn" style="display: none;" onclick="showTab('tab-offices', event)">
+      <button id="tabBtnOffices" class="tab-btn" style="display: none;" data-action="show-tab" data-tab="tab-offices">
         Office Sign-Off
       </button>
-      <button id="tabBtnVerify" class="tab-btn" onclick="showTab('tab-verify', event)">
+      <button id="tabBtnVerify" class="tab-btn" data-action="show-tab" data-tab="tab-verify">
         QR Slip Verifier
       </button>
-      <button id="tabBtnAdmin" class="tab-btn" style="display: none;" onclick="showTab('tab-admin', event)">
+      <button id="tabBtnAdmin" class="tab-btn" style="display: none;" data-action="show-tab" data-tab="tab-admin">
         Admin & Ingestion
       </button>
     </div>
@@ -126,7 +125,7 @@
           </section>
           <form
             id="studentSearchForm"
-            onsubmit="searchStudent(event)"
+            data-submit-action="search-student"
             style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 650px;"
           >
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
@@ -167,7 +166,7 @@
                   placeholder="Student ID (e.g., 2026-29417)"
                   style="flex: 1; min-width: 190px;"
                 />
-                <button type="button" id="requestOtpBtn" class="btn btn-primary" onclick="requestEmailOtp()">
+                <button type="button" id="requestOtpBtn" class="btn btn-primary" data-action="request-otp">
                   Send 6-Digit Code
                 </button>
               </div>
@@ -180,7 +179,7 @@
                   placeholder="Enter 6-digit code"
                   style="flex: 1; min-width: 190px;"
                 />
-                <button type="button" id="verifyOtpBtn" class="btn btn-primary" onclick="verifyEmailOtp()">
+                <button type="button" id="verifyOtpBtn" class="btn btn-primary" data-action="verify-otp">
                   Verify Code
                 </button>
               </div>
@@ -247,20 +246,52 @@
               <button
                 id="printBtn"
                 class="btn btn-gold btn-sm"
-                onclick="window.print()"
+                data-action="print"
               >
                 Print Clearance Document
               </button>
               <button
                 id="adminClearBtn"
                 class="btn btn-primary btn-sm"
-                onclick="adminFastClearStudent()"
+                data-action="fast-clear"
                 style="display: none"
               >
                 Admin 1-Click Clear
               </button>
             </div>
           </div>
+
+          <!-- Clearance Status Progress Bar (filled in by renderClearanceProgress) -->
+          <section
+            id="clearanceProgress"
+            class="progress-panel"
+            aria-labelledby="progressTitle"
+            hidden
+          >
+            <div class="progress-head">
+              <h3 id="progressTitle">Clearance Status Progress</h3>
+              <span id="progressPercent" class="progress-percent">0%</span>
+            </div>
+            <div
+              id="progressTrack"
+              class="progress-track"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="4"
+              aria-valuenow="0"
+              aria-valuetext="No office has cleared yet"
+            >
+              <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <p id="progressSummary" class="progress-summary">
+              No clearance data loaded yet.
+            </p>
+            <ol
+              id="progressSteps"
+              class="progress-steps"
+              aria-label="Clearance progress by office"
+            ></ol>
+          </section>
 
           <div
             style="
@@ -313,7 +344,7 @@
                   Security Engine (HS256 + Live DB State Fingerprint).
                 </p>
               </div>
-              <button class="btn btn-success btn-sm" onclick="window.print()">
+              <button class="btn btn-success btn-sm" data-action="print">
                 Print Official Certificate (PDF)
               </button>
             </div>
@@ -342,7 +373,7 @@
             Please log in with an authorized DNSC staff account to access the
             clearance queue and perform sign-offs.
           </p>
-          <button class="btn btn-primary" onclick="openLoginModal()">
+          <button class="btn btn-primary" data-action="open-login">
             Login as Staff
           </button>
         </div>
@@ -364,7 +395,7 @@
                 >
                 <select
                   id="officeSelect"
-                  onchange="loadOfficeQueue()"
+                  data-change-action="reload-queue"
                   style="width: 260px"
                 >
                   <option value="LIBRARY">College Library</option>
@@ -396,7 +427,7 @@
                     type="checkbox"
                     id="autoPollToggle"
                     checked
-                    onchange="toggleAutoPoll(this.checked)"
+                    data-change-action="toggle-autopoll"
                     style="cursor: pointer"
                   />
                   Auto-sync
@@ -413,7 +444,7 @@
                 <button
                   id="btnRefreshQueue"
                   class="btn btn-primary btn-sm"
-                  onclick="loadOfficeQueue(true)"
+                  data-action="refresh-queue"
                 >
                   Refresh Queue
                 </button>
@@ -448,7 +479,7 @@
                 type="text"
                 id="queueSearchInput"
                 placeholder="Filter queue by Student ID, Name, Program, or Reason..."
-                oninput="filterQueueTable()"
+                data-input-action="filter-queue"
                 style="
                   flex: 1;
                   padding: 0.5rem 0.75rem;
@@ -460,10 +491,7 @@
               <button
                 type="button"
                 class="btn btn-outline"
-                onclick="
-                  document.getElementById('queueSearchInput').value = '';
-                  filterQueueTable();
-                "
+                data-action="clear-queue-search"
               >
                 Clear
               </button>
@@ -520,17 +548,17 @@
               cursor: pointer;
               transition: all 0.2s ease;
             "
-            onclick="document.getElementById('qrImageInput').click()"
-            ondragover="event.preventDefault(); this.style.borderColor='var(--gold)';"
-            ondragleave="this.style.borderColor='var(--primary)';"
-            ondrop="handleQRDrop(event)"
+            data-action="pick-qr-image"
+            data-dropzone="qr"
+            
+            
           >
             <input
               type="file"
               id="qrImageInput"
               accept="image/*"
               style="display: none"
-              onchange="handleQRImageUpload(event)"
+              data-change-action="qr-upload"
             />
             <div style="font-weight: 700; color: var(--primary); font-size: 0.95rem;">
               Upload or Drop QR Code Image (PNG / JPG / Screenshot)
@@ -540,7 +568,7 @@
             </div>
           </div>
 
-          <form onsubmit="verifySlip(event)">
+          <form data-submit-action="verify-slip">
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem;">
               <button type="submit" class="btn btn-primary" style="white-space: nowrap !important; min-width: max-content !important;">
                 Verify Slip Authenticity
@@ -549,7 +577,7 @@
                 type="button"
                 class="btn btn-outline"
                 style="white-space: nowrap !important; min-width: max-content !important;"
-                onclick="loadLastGeneratedToken()"
+                data-action="load-last-token"
               >
                 Paste Last Generated Slip
               </button>
@@ -615,7 +643,7 @@
             </p>
             <button
               class="btn btn-danger btn-sm"
-              onclick="simulateTamperRevocation()"
+              data-action="simulate-tamper"
             >
               Simulate Hold & Verify Revocation
             </button>
@@ -633,7 +661,7 @@
           </p>
           <button
             class="btn btn-primary"
-            onclick="openLoginModal('registrar_admin')"
+            data-action="open-login" data-role="registrar_admin"
           >
             Login as Registrar Admin
           </button>
@@ -663,17 +691,20 @@
           <div class="card">
             <h2>Ingestion Pipeline Management & Reports</h2>
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap">
-              <button class="btn btn-gold" onclick="triggerIngestion()">
+              <button class="btn btn-gold" data-action="ingest">
                 Trigger Ingestion Pipeline
               </button>
-              <button class="btn btn-primary" onclick="exportReport('csv')">
+              <button class="btn btn-primary" data-action="export-report" data-format="csv">
                 Export CSV Report
               </button>
-              <button class="btn btn-primary" onclick="exportReport('json')">
+              <button class="btn btn-primary" data-action="export-report" data-format="json">
                 Export JSON Report
               </button>
-              <button class="btn btn-primary" onclick="exportReport('xml')">
+              <button class="btn btn-primary" data-action="export-report" data-format="xml">
                 Export XML Report
+              </button>
+              <button class="btn btn-gold" data-action="export-report" data-format="pdf">
+                Export PDF Report
               </button>
             </div>
           </div>
@@ -951,7 +982,7 @@
         <div class="modal-header">
           <h3 style="font-size: 1.1rem">DNSC Staff Authentication</h3>
           <button
-            onclick="closeLoginModal()"
+            data-action="close-login"
             style="
               background: none;
               border: none;
@@ -978,7 +1009,7 @@
             <label style="margin-bottom: 0.25rem">Panel Demo Quick-Fill:</label>
             <select
               id="quickFillSelect"
-              onchange="handleQuickFill()"
+              data-change-action="quick-fill"
               style="padding: 0.4rem"
             >
               <option value="">-- Select Role for 1-Click Fill --</option>
@@ -996,7 +1027,7 @@
               </option>
             </select>
           </div>
-          <form id="loginForm" onsubmit="handleLoginSubmit(event)">
+          <form id="loginForm" data-submit-action="login">
             <div class="form-group">
               <label>Username</label>
               <input
@@ -1039,6 +1070,7 @@
     
 
     
-    <script src="/static/app.js?v=1" defer></script>
+    <!-- Asset URLs get the content hash appended by the / route. -->
+    <script src="/static/app.js?v=0" defer></script>
   </body>
 </html>
