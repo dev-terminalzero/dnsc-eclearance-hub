@@ -627,3 +627,98 @@ def test_oversized_drop_file_is_quarantined(tmp_path: Path, monkeypatch):
     assert (tmp_path / "quarantine" / "huge.csv").exists()
     assert not payload.exists()
     assert not (tmp_path / "quarantine" / manifest.name).exists()  # manifest stays put
+
+
+def test_registrar_rejection_reason_does_not_echo_the_record():
+    """A rejection must not copy the record into the admin-visible reason.
+
+    pydantic's own ``str(ValidationError)`` embeds the whole input, so a missing
+    field would drag every other field of that row into the quarantine log.
+    """
+    marker = "marker-pii-7731@example.edu"
+    with TestingSessionLocal() as db:
+        stats = process_registrar_records(
+            db,
+            [
+                {
+                    "student_id": "2025-00083",
+                    "first_name": "Ana",
+                    # last_name omitted on purpose: the error is about this
+                    # field, and the payload must not ride along with it.
+                    "program": "IT",
+                    "year_level": 2,
+                    "email": marker,
+                    "status": "ENROLLED",
+                }
+            ],
+        )
+
+        assert stats == {"processed": 0, "rejected": 1}
+        rejection = db.scalar(
+            select(IngestionRejectionLog).where(
+                IngestionRejectionLog.source == "REGISTRAR_API"
+            )
+        )
+
+    assert rejection is not None
+    assert "last_name" in rejection.reason
+    assert marker not in rejection.reason
+    # The record itself is still kept so an admin can actually fix it.
+    assert marker in rejection.raw_payload
+
+
+def test_registrar_integrity_rejection_names_the_constraint_not_the_value(monkeypatch):
+    class _Diag:
+        constraint_name = "uq_students_email"
+
+    class _Orig(Exception):
+        diag = _Diag()
+        pgcode = "23505"
+
+        def __str__(self):
+            return (
+                'duplicate key value violates unique constraint "uq_students_email"\n'
+                "DETAIL:  Key (email)=(marker-pii-9911@example.edu) already exists."
+            )
+
+    def _boom(db, item):
+        raise IntegrityError("INSERT INTO students ...", {}, _Orig())
+
+    monkeypatch.setattr(pipeline_module, "_apply_registrar_record", _boom)
+
+    with TestingSessionLocal() as db:
+        stats = process_registrar_records(db, [_registrar_row("2025-00084", "DELA CRUZ")])
+        rejection = db.scalar(
+            select(IngestionRejectionLog).where(
+                IngestionRejectionLog.source == "REGISTRAR_API"
+            )
+        )
+
+    assert stats == {"processed": 0, "rejected": 1}
+    assert rejection is not None
+    assert "uq_students_email" in rejection.reason
+    assert "marker-pii-9911" not in rejection.reason
+    assert "DETAIL" not in rejection.reason
+
+
+def test_malformed_xml_rejection_stores_a_bare_reason(tmp_path: Path):
+    marker = "marker-pii-5520"
+    payload, manifest = _signed_file(
+        tmp_path,
+        "broken.xml",
+        f"<libraryExport><borrower card='LIB-1'>{marker}</borrower".encode(),
+        "library",
+    )
+
+    with TestingSessionLocal() as db:
+        with pytest.raises(SecurityError):
+            ingest_library_xml(db, payload, manifest)
+        rejection = db.scalar(
+            select(IngestionRejectionLog).where(
+                IngestionRejectionLog.source == "LIBRARY_XML"
+            )
+        )
+
+    assert rejection is not None
+    assert rejection.reason == "Malformed XML syntax"
+    assert marker not in rejection.reason

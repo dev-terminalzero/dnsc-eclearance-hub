@@ -48,6 +48,43 @@ def log_rejection(db: Session, source: str, raw_payload: str, reason: str) -> No
     )
 
 
+def _validation_reason(exc: Exception) -> str:
+    """Describe a validation failure without echoing the offending record.
+
+    ``str(ValidationError)`` embeds the whole input payload, which would copy
+    student names, card numbers and fines into the rejection log that admins
+    read and that is exported with reports. Only the field path and the
+    message are kept; the payload itself already has its own column.
+    """
+    if isinstance(exc, ValidationError):
+        parts: list[str] = []
+        for err in exc.errors()[:3]:
+            loc = ".".join(str(part) for part in err.get("loc", ()))
+            msg = str(err.get("msg", "invalid value"))
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        return "; ".join(parts) or "invalid record"
+    # ValueError/TypeError from our own validators: the message is authored by
+    # this codebase (e.g. "Unrecognised registrar enrolment status: 'X'").
+    return str(exc)
+
+
+def _integrity_reason(exc: IntegrityError) -> str:
+    """Name the violated constraint instead of leaking the offending values.
+
+    psycopg2/aiosqlite render the failed row into ``str(exc.orig)`` (for
+    PostgreSQL: ``DETAIL: Key (student_id)=(2021-0001) already exists``).
+    Constraint name plus SQLSTATE is enough to debug and carries no data.
+    """
+    orig = getattr(exc, "orig", None)
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    sqlstate = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    if constraint:
+        return f"Database integrity error: constraint {constraint} violated"
+    if sqlstate:
+        return f"Database integrity error: SQLSTATE {sqlstate}"
+    return "Database integrity error"
+
+
 def upsert_clearance(
     db: Session,
     student_id: str,
@@ -299,20 +336,24 @@ def process_registrar_records(db: Session, raw_records: list[dict[str, Any]]) ->
             with db.begin_nested():
                 _apply_registrar_record(db, item)
         except (ValidationError, ValueError) as exc:
+            logger.warning(
+                "Registrar record rejected: %s", _validation_reason(exc), exc_info=True
+            )
             log_rejection(
                 db,
                 "REGISTRAR_API",
                 json.dumps(item, default=str),
-                f"Validation failed: {str(exc)}",
+                f"Validation failed: {_validation_reason(exc)}",
             )
             stats["rejected"] += 1
             continue
         except IntegrityError as exc:
+            logger.warning("Registrar record hit a constraint", exc_info=True)
             log_rejection(
                 db,
                 "REGISTRAR_API",
                 json.dumps(item, default=str),
-                f"Database integrity error: {getattr(exc, 'orig', exc)}",
+                _integrity_reason(exc),
             )
             stats["rejected"] += 1
             continue
@@ -330,7 +371,10 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
     try:
         root = ET.fromstring(raw_bytes.decode("utf-8"))
     except Exception as exc:
-        log_rejection(db, "LIBRARY_XML", xml_path.name, f"Malformed XML syntax: {exc}")
+        # The parser message can quote fragments of the file; keep the detail
+        # in the server log and store a bare reason for admins.
+        logger.warning("Malformed XML in %s", xml_path.name, exc_info=True)
+        log_rejection(db, "LIBRARY_XML", xml_path.name, "Malformed XML syntax")
         db.commit()
         raise SecurityError(f"Malformed XML in {xml_path.name}") from exc
 
@@ -359,7 +403,7 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
         try:
             validated = LibraryBorrowerItem.model_validate(raw_dict)
         except (ValidationError, ValueError) as exc:
-            err_msg = exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+            err_msg = _validation_reason(exc)
             log_rejection(
                 db,
                 "LIBRARY_XML",
@@ -404,7 +448,7 @@ def ingest_accounting_csv(db: Session, csv_path: Path, manifest_path: Path) -> d
         try:
             validated = AccountingCSVRow.model_validate(row)
         except (ValidationError, ValueError) as exc:
-            err_msg = exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+            err_msg = _validation_reason(exc)
             log_rejection(db, "ACCOUNTING_CSV", json.dumps(row, default=str), f"Trap caught: {err_msg}")
             stats["rejected"] += 1
             continue
