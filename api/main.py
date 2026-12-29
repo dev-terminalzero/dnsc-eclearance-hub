@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session, selectinload
 from core.config import JWT_SECRET_IS_EPHEMERAL, settings
+from core.logging_config import configure_logging
 from core.database import Base, engine, get_db, SessionLocal
 from core.models import (
     Student,
@@ -74,6 +75,11 @@ from importers.pipeline import (
 )
 
 logger = logging.getLogger("zenith.api")
+
+# uvicorn configures only its own loggers, so without this every
+# logger.info() in the application is dropped - including the demo OTP
+# codes a student needs to sign in. See core/logging_config.py.
+configure_logging(settings.LOG_LEVEL)
 # ---------------------------------------------------------------------------
 # Local Schemas (Avoids importing missing core.schemas)
 # ---------------------------------------------------------------------------

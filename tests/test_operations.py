@@ -302,3 +302,79 @@ def test_hidden_attribute_is_the_single_hide_mechanism():
     assert "el.hidden = display === \"none\";" in app_js
     # No code may reintroduce an inline style attribute.
     assert 'style="' not in app_js
+
+
+def test_configure_logging_installs_one_handler_on_a_bare_root_logger():
+    """`uvicorn api.main:app` leaves the root logger unconfigured.
+
+    Without a handler the app's logger.info() lines are discarded, so the
+    application installs one itself. The call must be idempotent: a second
+    import (or a reload) must not stack duplicate handlers and duplicate every
+    line.
+    """
+    import sys
+
+    from core.logging_config import configure_logging
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    root.handlers = []
+    try:
+        assert configure_logging("DEBUG") is True
+        assert root.level == logging.DEBUG
+        assert len(root.handlers) == 1
+        assert isinstance(root.handlers[0], logging.StreamHandler)
+        assert root.handlers[0].stream is sys.stderr
+
+        assert configure_logging("INFO") is False
+        assert len(root.handlers) == 1
+    finally:
+        root.handlers = saved_handlers
+        root.setLevel(saved_level)
+
+
+def test_configure_logging_leaves_an_existing_configuration_alone():
+    """A deployment with --log-config (or pytest) keeps control of logging."""
+    from core.logging_config import configure_logging
+
+    root = logging.getLogger()
+    saved_handlers = root.handlers[:]
+    marker = logging.NullHandler()
+    root.handlers = [marker]
+    try:
+        assert configure_logging("DEBUG") is False
+        assert root.handlers == [marker]
+    finally:
+        root.handlers = saved_handlers
+
+
+def test_demo_otp_code_is_emitted_to_a_configured_handler(monkeypatch):
+    """The demo promises the code "has been sent" and shows it in the console.
+
+    It is written with logger.info(), which only reaches anyone when a handler
+    is configured - the exact gap that made a demo student unable to sign in.
+    """
+    from dataclasses import replace
+
+    import security.otp as otp_module
+
+    monkeypatch.setattr(
+        otp_module, "settings", replace(otp_module.settings, DEMO_MODE=True, SMTP_HOST="")
+    )
+
+    captured: list[logging.LogRecord] = []
+    handler = logging.Handler()
+    handler.emit = captured.append  # type: ignore[method-assign]
+
+    otp_logger = logging.getLogger("security.otp")
+    otp_logger.addHandler(handler)
+    saved_level = otp_logger.level
+    otp_logger.setLevel(logging.INFO)
+    try:
+        delivery = otp_module.send_otp_email("juan@dnsc.edu.ph", "2025-00001", "424242")
+    finally:
+        otp_logger.removeHandler(handler)
+        otp_logger.setLevel(saved_level)
+
+    assert delivery == "console"
+    assert any("424242" in record.getMessage() for record in captured)
