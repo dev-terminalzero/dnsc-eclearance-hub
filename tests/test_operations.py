@@ -257,14 +257,48 @@ def test_index_asset_urls_are_content_hashed():
         assert version == expected, name
 
 
-def test_inline_styles_are_limited_to_attributes():
+def test_templates_carry_no_inline_styles():
     csp = client.get("/health").headers["Content-Security-Policy"]
     directives = dict(
         part.strip().split(" ", 1) for part in csp.split(";") if " " in part.strip()
     )
 
-    # Stylesheets must be same-origin; only style="" attributes are allowed
-    # inline while the design system is migrated.
+    # Stylesheets are same-origin only, and nothing needs the attribute
+    # allowance any more: the templates were moved onto utility classes and the
+    # hidden attribute.
     assert directives["style-src"] == "'self'"
-    assert directives["style-src-attr"] == "'unsafe-inline'"
-    assert "<style" not in (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "style-src-attr" not in directives
+    assert "unsafe-inline" not in csp
+
+    for name in ("index.html", "app.js", "styles.css"):
+        text = (STATIC_DIR / name).read_text(encoding="utf-8")
+        assert not re.search(r'\sstyle="', text), f"inline style left in {name}"
+        assert "<style" not in text, f"inline <style> block in {name}"
+
+
+def test_every_utility_class_used_is_defined():
+    css = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    defined = set(re.findall(r"^\.(u-[a-z0-9-]+) \{", css, re.M))
+    used = set()
+    for name in ("index.html", "app.js"):
+        used |= set(re.findall(r"\bu-[a-z0-9-]+\b", (STATIC_DIR / name).read_text(encoding="utf-8")))
+
+    assert defined, "no utilities found in styles.css"
+    assert used <= defined, f"used but undefined: {sorted(used - defined)}"
+    assert defined <= used, f"defined but unused: {sorted(defined - used)}"
+
+
+def test_hidden_attribute_is_the_single_hide_mechanism():
+    css = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    app_js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+
+    # One global rule hides marked panels, whatever the component says.
+    assert "[hidden] { display: none !important; }" in css
+    # The static markup uses the attribute, and JS keeps it in step.
+    assert 'id="printableSlip"' in html and re.search(
+        r'id="printableSlip"[^>]*\bhidden\b', html, re.S
+    )
+    assert "el.hidden = display === \"none\";" in app_js
+    # No code may reintroduce an inline style attribute.
+    assert 'style="' not in app_js

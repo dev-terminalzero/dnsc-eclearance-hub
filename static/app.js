@@ -1,3 +1,13 @@
+// Show/hide helper. Hiding also sets the hidden attribute so the state is
+// visible in the markup; showing keeps the explicit display value the UI has
+// always used, so rendering is unchanged. Assigning el.style.display is exempt
+// from the CSP's style-src-attr: only inline style attributes are blocked.
+function setShown(el, display) {
+  if (!el) return;
+  el.hidden = display === "none";
+  el.style.display = display;
+}
+
 // --- LAZY ASSET LOADERS (Performance: ship neither library on first paint) ---
       let _qrcodeLoadPromise = null;
       function ensureQRCodeLoaded() {
@@ -90,7 +100,7 @@
             dropAccess.innerText = currentAuth.isAdmin
               ? "Full System Administrator"
               : "Office Staff Sign-Off";
-          if (dropOfficeRow) dropOfficeRow.style.display = "flex";
+          if (dropOfficeRow) setShown(dropOfficeRow, "flex");
           if (dropOfficeVal) dropOfficeVal.innerText = currentAuth.office;
           if (dropAction) {
             dropAction.innerText = "Sign Out / End Session";
@@ -103,8 +113,8 @@
             authBtn.className = "btn btn-danger btn-sm";
             authBtn.onclick = handleLogout;
           }
-          if (officeLock) officeLock.style.display = "none";
-          if (officeContent) officeContent.style.display = "block";
+          if (officeLock) setShown(officeLock, "none");
+          if (officeContent) setShown(officeContent, "block");
           const offSel = document.getElementById("officeSelect");
           if (offSel) {
             if (!currentAuth.isAdmin) {
@@ -115,13 +125,13 @@
             }
           }
           if (currentAuth.isAdmin) {
-            if (adminLock) adminLock.style.display = "none";
-            if (adminContent) adminContent.style.display = "block";
-            if (adminClearBtn) adminClearBtn.style.display = "inline-flex";
+            if (adminLock) setShown(adminLock, "none");
+            if (adminContent) setShown(adminContent, "block");
+            if (adminClearBtn) setShown(adminClearBtn, "inline-flex");
           } else {
-            if (adminLock) adminLock.style.display = "block";
-            if (adminContent) adminContent.style.display = "none";
-            if (adminClearBtn) adminClearBtn.style.display = "none";
+            if (adminLock) setShown(adminLock, "block");
+            if (adminContent) setShown(adminContent, "none");
+            if (adminClearBtn) setShown(adminClearBtn, "none");
           }
         } else {
           if (menuAvatar) menuAvatar.innerText = "G";
@@ -129,7 +139,7 @@
           if (dropName) dropName.innerText = "Guest User";
           if (dropRole) dropRole.innerText = "Public Student Inquiry Mode";
           if (dropAccess) dropAccess.innerText = "Public Student Access";
-          if (dropOfficeRow) dropOfficeRow.style.display = "none";
+          if (dropOfficeRow) setShown(dropOfficeRow, "none");
           if (dropOfficeVal) dropOfficeVal.innerText = "—";
           if (dropAction) {
             dropAction.innerText = "Staff Sign In";
@@ -142,19 +152,19 @@
             authBtn.className = "btn btn-gold btn-sm";
             authBtn.onclick = openLoginModal;
           }
-          if (officeLock) officeLock.style.display = "block";
-          if (officeContent) officeContent.style.display = "none";
-          if (adminLock) adminLock.style.display = "block";
-          if (adminContent) adminContent.style.display = "none";
-          if (adminClearBtn) adminClearBtn.style.display = "none";
+          if (officeLock) setShown(officeLock, "block");
+          if (officeContent) setShown(officeContent, "none");
+          if (adminLock) setShown(adminLock, "block");
+          if (adminContent) setShown(adminContent, "none");
+          if (adminClearBtn) setShown(adminClearBtn, "none");
         }
 
         // Unconditional Role-Based Navigation Tab Visibility
         if (tabBtnOffices) {
-          tabBtnOffices.style.display = currentAuth ? "inline-block" : "none";
+          setShown(tabBtnOffices, currentAuth ? "inline-block" : "none");
         }
         if (tabBtnAdmin) {
-          tabBtnAdmin.style.display = (currentAuth && currentAuth.isAdmin) ? "inline-block" : "none";
+          setShown(tabBtnAdmin, (currentAuth && currentAuth.isAdmin) ? "inline-block" : "none");
         }
       }
       let demoModeEnabled = false;
@@ -180,7 +190,7 @@
               }
             }
             const block = document.getElementById("demoQuickFillBlock");
-            if (block) block.style.display = demoModeEnabled ? "block" : "none";
+            if (block) setShown(block, demoModeEnabled ? "block" : "none");
           }
         } catch (_err) {
           demoModeEnabled = false;
@@ -191,7 +201,7 @@
         document.getElementById("loginModal").classList.add("active");
         document.getElementById("loginError").innerText = "";
         const block = document.getElementById("demoQuickFillBlock");
-        if (block) block.style.display = demoModeEnabled ? "block" : "none";
+        if (block) setShown(block, demoModeEnabled ? "block" : "none");
         if (prefillUser && demoModeEnabled) {
           document.getElementById("quickFillSelect").value = prefillUser;
           handleQuickFill();
@@ -232,7 +242,7 @@
         const factorInput = document.getElementById("searchAuthFactor");
         if (factorInput) factorInput.value = "";
         const stuCard = document.getElementById("studentDetailsCard");
-        if (stuCard) stuCard.style.display = "none";
+        if (stuCard) setShown(stuCard, "none");
 
         ["stuName", "stuId", "stuMasked", "stuProg", "stuYear", "slaTarget", "slaDays"].forEach((id) => {
           const el = document.getElementById(id);
@@ -251,7 +261,7 @@
         resetClearanceProgress();
 
         const qrContainer = document.getElementById("qrContainer");
-        if (qrContainer) qrContainer.style.display = "none";
+        if (qrContainer) setShown(qrContainer, "none");
         const qrcode = document.getElementById("qrcode");
         if (qrcode) qrcode.innerHTML = "";
         const jwtDisplay = document.getElementById("jwtTokenDisplay");
@@ -259,7 +269,7 @@
 
         // Reset Printable Slip elements (without destroying DOM template container)
         const printSlip = document.getElementById("printableSlip");
-        if (printSlip) printSlip.style.display = "none";
+        if (printSlip) setShown(printSlip, "none");
         const printTable = document.getElementById("printTableBody");
         if (printTable) printTable.innerHTML = "";
         const printQR = document.getElementById("printQR");
@@ -283,10 +293,10 @@
         const vInput = document.getElementById("verifyTokenInput");
         if (vInput) vInput.value = "";
         const vResCard = document.getElementById("verifyResultCard");
-        if (vResCard) vResCard.style.display = "none";
+        if (vResCard) setShown(vResCard, "none");
         const vAlert = document.getElementById("verifyAlert");
         if (vAlert) {
-          vAlert.style.display = "none";
+          setShown(vAlert, "none");
           vAlert.innerHTML = "";
         }
         const vDetails = document.getElementById("verifyDetails");
@@ -298,14 +308,14 @@
         if (dropZone) {
           dropZone.classList.remove("drag-over");
           dropZone.innerHTML = `
-            <div style="font-size: 1.75rem; color: var(--primary); margin-bottom: 0.25rem;">[QR]</div>
-            <div style="font-weight: 600; color: var(--text-dark); margin-bottom: 0.25rem;">
+            <div class="u-fs-175rem u-text-primary u-mb-025rem">[QR]</div>
+            <div class="u-fw-600 u-text-dark u-mb-025rem">
               Drag and drop DNSC Clearance QR image here
             </div>
-            <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem;">
+            <div class="u-fs-08rem u-text-muted u-mb-05rem">
               Supports PNG, JPG, or WEBP official clearance slip images
             </div>
-            <label for="qrImageInput" class="btn btn-outline" style="cursor: pointer; padding: 0.25rem 0.75rem; font-size: 0.8rem;">
+            <label for="qrImageInput" class="btn btn-outline u-pointer u-p-025rem-075rem u-fs-08rem">
               Select QR Image File
             </label>
           `;
@@ -320,7 +330,7 @@
         });
         const quTbody = document.getElementById("quarantineTbody");
         if (quTbody) {
-          quTbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Click "Trigger Ingestion Pipeline" to synchronize upstream data and view quarantine audit logs.</td></tr>';
+          quTbody.innerHTML = '<tr><td class="u-ta-center u-text-muted" colspan="5">Click "Trigger Ingestion Pipeline" to synchronize upstream data and view quarantine audit logs.</td></tr>';
         }
 
         // 5. Reset Login Form & Modal Inputs
@@ -518,7 +528,7 @@
             sidEl.value.trim() &&
             factorEl.value.trim() &&
             cardEl &&
-            cardEl.style.display !== "none"
+            !cardEl.hidden
           ) {
             await searchStudent();
           }
@@ -533,7 +543,7 @@
             tokenInput &&
             tokenInput.value.trim() &&
             resCard &&
-            resCard.style.display !== "none"
+            !resCard.hidden
           ) {
             await verifySlip();
           }
@@ -746,7 +756,7 @@
             return;
           }
           const data = await res.json();
-          document.getElementById("studentDetailsCard").style.display = "block";
+          setShown(document.getElementById("studentDetailsCard"), "block");
           document.getElementById("stuName").innerText = data.full_name || data.name || data.student_id;
           document.getElementById("stuId").innerText = data.student_id;
           document.getElementById("stuMasked").innerText = data.masked_id || ("***" + data.student_id.slice(-4));
@@ -786,7 +796,7 @@
               "OFFICIAL CERTIFICATE OF CLEARANCE";
             document.getElementById("printStatusNotice").innerHTML =
               "<strong>Official Clearance Status:</strong> FULLY CLEARED — The student has satisfactorily satisfied all obligations across the Office of the Registrar, College Library, Accounting Office, and Office of Student Affairs.";
-            if (adminClearBtn) adminClearBtn.style.display = "none";
+            if (adminClearBtn) setShown(adminClearBtn, "none");
           } else {
             badge.className = "badge badge-danger";
             badge.innerText = "CLEARANCE HOLD";
@@ -797,7 +807,7 @@
             document.getElementById("printStatusNotice").innerHTML =
               "<strong>Official Clearance Status:</strong> CLEARANCE HOLD / PENDING OBLIGATIONS — The student has active deficiencies or pending reviews with the offices itemized below.";
             if (adminClearBtn && currentAuth && currentAuth.isAdmin) {
-              adminClearBtn.style.display = "inline-flex";
+              setShown(adminClearBtn, "inline-flex");
             }
           }
 
@@ -824,7 +834,7 @@
           <tr>
             <td><strong>${escapeHtml(off.office)}</strong></td>
             <td>${stBadge}</td>
-            <td style="color:${st === "HOLD" ? "var(--danger)" : "var(--text-muted)"};">${escapeHtml(desc)}</td>
+            <td class="${st === "HOLD" ? "u-text-danger" : "u-text-muted"}">${escapeHtml(desc)}</td>
             <td>${escapeHtml(clearedBy)}</td>
             <td>${escapeHtml(clearedAtDisplay)}</td>
           </tr>
@@ -842,10 +852,10 @@
 
             printTbody.innerHTML += `
           <tr>
-            <td style="border:1px solid #000; padding:6px;">${escapeHtml(off.office)}</td>
-            <td style="border:1px solid #000; padding:6px; text-align:center; font-weight:bold;">${escapeHtml(st)}</td>
-            <td style="border:1px solid #000; padding:6px;">${escapeHtml(desc)}</td>
-            <td style="border:1px solid #000; padding:6px;">${escapeHtml(dateDisplay)}</td>
+            <td class="u-border-1px-solid-000 u-p-6px">${escapeHtml(off.office)}</td>
+            <td class="u-border-1px-solid-000 u-p-6px u-ta-center u-fw-bold">${escapeHtml(st)}</td>
+            <td class="u-border-1px-solid-000 u-p-6px">${escapeHtml(desc)}</td>
+            <td class="u-border-1px-solid-000 u-p-6px">${escapeHtml(dateDisplay)}</td>
           </tr>
         `;
           });
@@ -860,7 +870,7 @@
           printQRDiv.innerHTML = "";
           if (isCleared && qrToken) {
             lastGeneratedToken = qrToken;
-            qrContainer.style.display = "block";
+            setShown(qrContainer, "block");
             document.getElementById("jwtTokenDisplay").innerText = qrToken;
             printQRLabel.innerText = "Scan to Cryptographically Verify";
             ensureQRCodeLoaded()
@@ -883,14 +893,14 @@
                 });
               })
               .catch(() => {
-                qrContainer.style.display = "none";
+                setShown(qrContainer, "none");
                 printQRLabel.innerText =
                   "QR library unavailable — verify the slip with its token";
               });
           } else {
-            qrContainer.style.display = "none";
+            setShown(qrContainer, "none");
             printQRDiv.innerHTML =
-              '<span style="font-size:9px; color:#888;">QR REQUIRES FULL CLEARANCE</span>';
+              '<span class="u-fs-9px u-text-888">QR REQUIRES FULL CLEARANCE</span>';
             printQRLabel.innerText = "Official QR Unissued (Pending Holds)";
           }
         } catch (err) {
@@ -1013,7 +1023,7 @@
           tbody.innerHTML = "";
 
           if (items.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--success); padding:1.5rem;">All student clearance obligations are cleared for ${escapeHtml(office)}!</td></tr>`;
+            tbody.innerHTML = `<tr><td class="u-ta-center u-text-success u-p-15rem" colspan="6">All student clearance obligations are cleared for ${escapeHtml(office)}!</td></tr>`;
           } else {
             items.forEach((row) => {
               const holdDetailsHtml = formatQueueHoldDetails(office, row.hold_reason);
@@ -1022,7 +1032,7 @@
             <tr>
               <td><strong>${escapeHtml(row.student_id)}</strong></td>
               <td><strong>${escapeHtml(row.student_name)}</strong></td>
-              <td><span class="badge" style="background:#e2e8f0; color:#1e293b; font-weight:600;">${escapeHtml(row.program)}</span></td>
+              <td><span class="badge u-bg-e2e8f0 u-text-1e293b u-fw-600">${escapeHtml(row.program)}</span></td>
               <td>${holdDetailsHtml}</td>
               <td>${balanceHtml}</td>
               <td>
@@ -1047,7 +1057,7 @@
         } catch (err) {
           if (msg)
             msg.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
-          tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--danger);">Error loading office queue.</td></tr>`;
+          tbody.innerHTML = `<tr><td class="u-ta-center u-text-danger" colspan="6">Error loading office queue.</td></tr>`;
         } finally {
           if (refreshBtn) {
             refreshBtn.disabled = false;
@@ -1118,35 +1128,35 @@
             body: JSON.stringify({ token: token }),
           });
 
-          card.style.display = "block";
+          setShown(card, "block");
           if (res.status === 200) {
             const data = await res.json();
             lastVerifiedStudentId = data.student_id || (data.claims && data.claims.sub) || "";
             alertDiv.innerHTML = `<div class="alert alert-success"><strong>VALID & AUTHENTIC CERTIFICATE</strong>: ${escapeHtml(data.message)}</div>`;
             detailsDiv.innerHTML = `
-          <div style="background:#f8fafc; padding:1rem; border-radius:6px; border:1px solid #e2e8f0;">
+          <div class="u-bg-f8fafc u-p-1rem u-radius-6px u-border-1px-solid-e2e8f0">
             <p><strong>Student Name:</strong> ${escapeHtml(data.student_name)}</p>
             <p><strong>Student ID:</strong> ${escapeHtml(data.student_id)} (${escapeHtml(data.masked_id)})</p>
             <p><strong>Program Code:</strong> ${escapeHtml(data.program)}</p>
             <p><strong>Issued At:</strong> ${escapeHtml(new Date(data.issued_at).toLocaleString())}</p>
             <p><strong>Expires At:</strong> ${escapeHtml(new Date(data.expires_at).toLocaleString())}</p>
-            <p style="margin-top:0.5rem;"><strong>DB State Fingerprint (SHA-256):</strong> <code style="word-break:break-all;">${escapeHtml(data.state_fingerprint)}</code></p>
+            <p class="u-mt-05rem"><strong>DB State Fingerprint (SHA-256):</strong> <code class="u-break-all">${escapeHtml(data.state_fingerprint)}</code></p>
           </div>
         `;
-            tamperSec.style.display = "block";
+            setShown(tamperSec, "block");
           } else if (res.status === 409) {
             const err = await res.json();
             alertDiv.innerHTML = `<div class="alert alert-danger"><strong>REVOKED / COMPROMISED (409 Conflict)</strong>: ${escapeHtml(err.detail)}</div>`;
-            detailsDiv.innerHTML = `<p style="color:var(--danger); font-size:0.9rem;">The cryptographic slip is genuine, but the live database state has changed since issuance (e.g., hold added or clearance modified).</p>`;
-            tamperSec.style.display = "none";
+            detailsDiv.innerHTML = `<p class="u-text-danger u-fs-09rem">The cryptographic slip is genuine, but the live database state has changed since issuance (e.g., hold added or clearance modified).</p>`;
+            setShown(tamperSec, "none");
           } else {
             const err = await res.json();
             alertDiv.innerHTML = `<div class="alert alert-danger"><strong>VERIFICATION REJECTED</strong>: ${escapeHtml(err.detail || "Invalid cryptographic token")}</div>`;
             detailsDiv.innerHTML = "";
-            tamperSec.style.display = "none";
+            setShown(tamperSec, "none");
           }
         } catch (err) {
-          card.style.display = "block";
+          setShown(card, "block");
           alertDiv.innerHTML = `<div class="alert alert-danger">Network Error: ${escapeHtml(err.message)}</div>`;
         }
       }
@@ -1307,10 +1317,9 @@
 
       // --- HUMAN-FRIENDLY QUARANTINE RECORD & SOURCE FORMATTER ---
       function formatAnomalyReason(reason) {
-        if (!reason) return '<span style="color:var(--text-muted);">—</span>';
+        if (!reason) return '<span class="u-text-muted">—</span>';
         const r = String(reason);
         let category = "Validation Error";
-        let badgeStyle = "background:#fef2f2; color:#991b1b; border:1px solid #fecaca;";
         let summary = r;
         
         if (r.includes("Input should be greater than or equal to 0.00") || r.includes("negative")) {
@@ -1339,22 +1348,22 @@
           summary = "Academic clearance withheld: Student is officially on Leave of Absence.";
         }
         
-        return `<div style="font-size:0.83rem; line-height:1.4;">
-          <div style="margin-bottom:4px;">
-            <span class="badge" style="${badgeStyle} font-weight:700; font-size:0.75rem;">[${escapeHtml(category)}]</span>
+        return `<div class="u-fs-083rem u-lh-14">
+          <div class="u-mb-4px">
+            <span class="badge u-bg-fef2f2 u-text-991b1b u-border-1px-solid-fecaca u-fw-700 u-fs-075rem">[${escapeHtml(category)}]</span>
           </div>
-          <div style="font-weight:600; color:var(--text-dark); margin-bottom:2px;">${escapeHtml(summary)}</div>
-          <details style="margin-top:3px; font-size:0.75rem; color:var(--text-muted);">
-            <summary style="cursor:pointer; text-decoration:underline;">Technical trace</summary>
-            <code style="display:block; background:#f1f5f9; padding:4px 6px; border-radius:4px; margin-top:2px; word-break:break-all;">${escapeHtml(r)}</code>
+          <div class="u-fw-600 u-text-dark u-mb-2px">${escapeHtml(summary)}</div>
+          <details class="u-mt-3px u-fs-075rem u-text-muted">
+            <summary class="u-pointer u-td-underline">Technical trace</summary>
+            <code class="u-bg-f1f5f9 u-p-4px-6px u-radius-4px u-mt-2px u-break-all u-d-block">${escapeHtml(r)}</code>
           </details>
         </div>`;
       }
 
       function formatQueueHoldDetails(office, holdReason) {
-        if (!holdReason) return '<span style="color:var(--text-muted);">No active deficiency</span>';
+        if (!holdReason) return '<span class="u-text-muted">No active deficiency</span>';
         const str = String(holdReason);
-        let html = '<div style="font-size: 0.85rem; line-height: 1.4;">';
+        let html = '<div class="u-fs-085rem u-lh-14">';
         
         // Library Hold parsing
         if (office === "LIBRARY" || str.includes("Books:") || str.includes("Cards:")) {
@@ -1367,16 +1376,16 @@
           const cards = cardsMatch ? cardsMatch[1].trim() : null;
           
           if (bookCount > 0) {
-            html += `<div style="margin-bottom:3px;"><span class="badge" style="background:#fee2e2; color:#991b1b; border:1px solid #fecaca; font-weight:700;">${bookCount} Unreturned Circulation Material${bookCount > 1 ? 's' : ''}</span></div>`;
+            html += `<div class="u-mb-3px"><span class="badge u-bg-fee2e2 u-text-991b1b u-border-1px-solid-fecaca u-fw-700">${bookCount} Unreturned Circulation Material${bookCount > 1 ? 's' : ''}</span></div>`;
           }
           if (fineText && !fineText.includes("0.00")) {
-            html += `<div style="margin-bottom:3px;"><span class="badge" style="background:#fef3c7; color:#92400e; border:1px solid #fde68a;">Assessed Fines: ${escapeHtml(fineText)}</span></div>`;
+            html += `<div class="u-mb-3px"><span class="badge u-bg-fef3c7 u-text-92400e u-border-1px-solid-fde68a">Assessed Fines: ${escapeHtml(fineText)}</span></div>`;
           }
           if (cards) {
-            html += `<div style="color:var(--text-muted); font-size:0.78rem;">Verified Library Card: <strong style="color:var(--primary);">${escapeHtml(cards)}</strong></div>`;
+            html += `<div class="u-text-muted u-fs-078rem">Verified Library Card: <strong class="u-text-primary">${escapeHtml(cards)}</strong></div>`;
           }
           if (bookCount === 0 && (!fineText || fineText.includes("0.00")) && !cards) {
-            html += `<span style="color:var(--text-dark);">${escapeHtml(str)}</span>`;
+            html += `<span class="u-text-dark">${escapeHtml(str)}</span>`;
           }
         } else if (office === "ACCOUNTING" || str.includes("Term:") || str.includes("Balance:")) {
           const balMatch = str.match(/Balance:\s*(PHP\s*[0-9,]+(?:\.[0-9]{2})?)/i);
@@ -1385,17 +1394,17 @@
           const termText = termMatch ? termMatch[1].trim() : null;
           
           if (balText) {
-            html += `<div style="margin-bottom:3px;"><strong style="color:var(--danger);">Outstanding Ledger Balance: ${escapeHtml(balText)}</strong></div>`;
+            html += `<div class="u-mb-3px"><strong class="u-text-danger">Outstanding Ledger Balance: ${escapeHtml(balText)}</strong></div>`;
           }
           if (termText) {
-            html += `<div><span class="badge" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1;">Billing Term: ${escapeHtml(termText)}</span></div>`;
+            html += `<div><span class="badge u-bg-f1f5f9 u-text-334155 u-border-1px-solid-cbd5e1">Billing Term: ${escapeHtml(termText)}</span></div>`;
           }
           if (!balText && !termText) {
-            html += `<span style="color:var(--text-dark);">${escapeHtml(str)}</span>`;
+            html += `<span class="u-text-dark">${escapeHtml(str)}</span>`;
           }
         } else {
           // Registrar / OSA holds
-          html += `<div style="color:var(--danger); font-weight:600;">${escapeHtml(str)}</div>`;
+          html += `<div class="u-text-danger u-fw-600">${escapeHtml(str)}</div>`;
         }
         
         html += '</div>';
@@ -1405,11 +1414,11 @@
       function formatQueueBalance(amountDue) {
         const val = parseFloat(amountDue || 0);
         if (val > 0) {
-          return `<div style="font-weight:700; color:var(--danger); font-size:0.92rem;">PHP ${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  <div style="font-size:0.72rem; color:var(--danger); text-transform:uppercase; font-weight:600;">Due Required</div>`;
+          return `<div class="u-fw-700 u-text-danger u-fs-092rem">PHP ${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  <div class="u-fs-072rem u-text-danger u-tt-uppercase u-fw-600">Due Required</div>`;
         } else {
-          return `<div style="font-weight:600; color:var(--success); font-size:0.85rem;">PHP 0.00</div>
-                  <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Non-Monetary</div>`;
+          return `<div class="u-fw-600 u-text-success u-fs-085rem">PHP 0.00</div>
+                  <div class="u-fs-072rem u-text-muted u-tt-uppercase">Non-Monetary</div>`;
         }
       }
 
@@ -1424,7 +1433,7 @@
       }
 
       function formatQuarantineRecord(src, office) {
-        if (!src) return '<span style="color:var(--text-muted);">—</span>';
+        if (!src) return '<span class="u-text-muted">—</span>';
         const s = String(src).trim();
 
         // Check if payload is JSON
@@ -1457,18 +1466,18 @@
           const unreturned = data.unreturned_books !== undefined ? data.unreturned_books : "";
           const lastBorrowed = data.last_borrowed || "";
 
-          let html = '<div style="font-size: 0.85rem; line-height: 1.4;">';
+          let html = '<div class="u-fs-085rem u-lh-14">';
           
           // Primary Identity Row
-          html += '<div style="margin-bottom: 4px;">';
+          html += '<div class="u-mb-4px">';
           if (name) {
-            html += `<strong style="color: var(--text-dark);">${escapeHtml(name)}</strong>`;
+            html += `<strong class="u-text-dark">${escapeHtml(name)}</strong>`;
           }
           if (studentNo) {
-            html += ` <span class="badge" style="background: #eef2f6; color: #1e293b; border: 1px solid #cbd5e1; font-size: 0.75rem;">ID: ${escapeHtml(studentNo)}</span>`;
+            html += ` <span class="badge u-bg-eef2f6 u-text-1e293b u-border-1px-solid-cbd5e1 u-fs-075rem">ID: ${escapeHtml(studentNo)}</span>`;
           }
           if (card) {
-            html += ` <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 0.75rem;">Card: ${escapeHtml(card)}</span>`;
+            html += ` <span class="badge u-bg-fef3c7 u-text-92400e u-border-1px-solid-fde68a u-fs-075rem">Card: ${escapeHtml(card)}</span>`;
           }
           html += '</div>';
 
@@ -1479,14 +1488,14 @@
           if (term) metaItems.push(`<strong>Term:</strong> ${escapeHtml(term)}`);
           
           if (metaItems.length > 0) {
-            html += `<div style="color: var(--text-muted); font-size: 0.78rem; margin-bottom: 4px;">${metaItems.join(" &bull; ")}</div>`;
+            html += `<div class="u-text-muted u-fs-078rem u-mb-4px">${metaItems.join(" &bull; ")}</div>`;
           }
 
           // Financial or Obligation Flags
           const flags = [];
           if (fines !== "") {
             const isNegative = String(fines).includes("-");
-            flags.push(`<strong>Fines:</strong> <span style="${isNegative ? 'color: var(--danger); font-weight: bold;' : ''}">PHP ${escapeHtml(fines)}</span>`);
+            flags.push(`<strong>Fines:</strong> <span class="${isNegative ? 'u-text-danger u-fw-bold' : ''}">PHP ${escapeHtml(fines)}</span>`);
           }
           if (unreturned !== "") {
             flags.push(`<strong>Unreturned Books:</strong> ${escapeHtml(unreturned)}`);
@@ -1499,17 +1508,17 @@
           }
           if (paid) {
             const isNonNumeric = isNaN(Number(String(paid).replace(/,/g, '')));
-            flags.push(`<strong>Paid:</strong> <span style="${isNonNumeric ? 'color: var(--danger); font-weight: bold;' : ''}">PHP ${escapeHtml(paid)}</span>`);
+            flags.push(`<strong>Paid:</strong> <span class="${isNonNumeric ? 'u-text-danger u-fw-bold' : ''}">PHP ${escapeHtml(paid)}</span>`);
           }
 
           if (flags.length > 0) {
-            html += `<div style="background: #f8fafc; border-left: 3px solid var(--gold); padding: 3px 6px; font-size: 0.75rem; margin-bottom: 5px; border-radius: 0 4px 4px 0;">${flags.join(" &nbsp;|&nbsp; ")}</div>`;
+            html += `<div class="u-bg-f8fafc u-bl-3px-solid-gold u-p-3px-6px u-fs-075rem u-mb-5px u-radius-0-4px-4px-0">${flags.join(" &nbsp;|&nbsp; ")}</div>`;
           }
 
           // Collapsible Raw IT Forensic View (NIST SP 800-92 Compliance)
-          html += `<details style="margin-top: 3px; font-size: 0.72rem; color: var(--text-muted);">
-            <summary style="cursor: pointer; color: var(--primary); text-decoration: underline;">View Raw Forensic Payload</summary>
-            <pre style="margin: 4px 0 0 0; padding: 4px 6px; background: #f1f5f9; border-radius: 4px; font-family: monospace; white-space: pre-wrap; word-break: break-all; font-size: 0.7rem; color: #334155;">${escapeHtml(s)}</pre>
+          html += `<details class="u-mt-3px u-fs-072rem u-text-muted">
+            <summary class="u-pointer u-text-primary u-td-underline">View Raw Forensic Payload</summary>
+            <pre class="u-m-4px-0-0-0 u-p-4px-6px u-bg-f1f5f9 u-radius-4px u-ff-monospace u-ws-pre-wrap u-break-all u-fs-07rem u-text-334155">${escapeHtml(s)}</pre>
           </details>`;
 
           html += '</div>';
@@ -1518,12 +1527,12 @@
 
         // Non-JSON source (e.g. raw filename or formatted string)
         if (s.includes("library_export") || s.toLowerCase().includes(".xml")) {
-          return `<span class="badge" style="background:#e8f5e9; color:#145a32; border:1px solid #c8e6c9;">Library XML</span> <code style="font-size:0.75rem;">${escapeHtml(s)}</code>`;
+          return `<span class="badge u-bg-e8f5e9 u-text-145a32 u-border-1px-solid-c8e6c9">Library XML</span> <code class="u-fs-075rem">${escapeHtml(s)}</code>`;
         }
         if (s.includes("accounting_balances") || s.toLowerCase().includes(".csv")) {
-          return `<span class="badge" style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd;">Accounting CSV</span> <code style="font-size:0.75rem;">${escapeHtml(s)}</code>`;
+          return `<span class="badge u-bg-e0f2fe u-text-0369a1 u-border-1px-solid-bae6fd">Accounting CSV</span> <code class="u-fs-075rem">${escapeHtml(s)}</code>`;
         }
-        return `<code style="font-size:0.8rem;">${escapeHtml(s)}</code>`;
+        return `<code class="u-fs-08rem">${escapeHtml(s)}</code>`;
       }
 
       async function loadQuarantineLog() {
@@ -1542,7 +1551,7 @@
           tbody.innerHTML = "";
           if (!data || data.length === 0) {
             tbody.innerHTML =
-              '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No rejections logged.</td></tr>';
+              '<tr><td class="u-ta-center u-text-muted" colspan="5">No rejections logged.</td></tr>';
             return;
           }
           data.forEach((r) => {
@@ -1550,11 +1559,11 @@
             const formattedDate = r.created_at ? new Date(r.created_at).toLocaleString('en-US', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : "—";
             tbody.innerHTML += `
           <tr>
-            <td style="font-weight: 600; color: var(--text-muted);">${r.id}</td>
+            <td class="u-fw-600 u-text-muted">${r.id}</td>
             <td><span class="badge badge-warning">${escapeHtml(r.office)}</span></td>
             <td>${formattedRecord}</td>
             <td>${formatAnomalyReason(r.rejection_reason)}</td>
-            <td style="font-size: 0.8rem; color: var(--text-muted);">${formattedDate}</td>
+            <td class="u-fs-08rem u-text-muted">${formattedDate}</td>
           </tr>
         `;
           });
@@ -1673,10 +1682,10 @@ function filterQueueTable() {
           totalCount++;
           const text = row.textContent.toLowerCase();
           if (!query || text.includes(query)) {
-            row.style.display = "";
+            setShown(row, "");
             visibleCount++;
           } else {
-            row.style.display = "none";
+            setShown(row, "none");
           }
         });
 

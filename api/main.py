@@ -250,12 +250,12 @@ async def add_security_headers(request: Request, call_next):
     )
     response.headers.setdefault(
         "Content-Security-Policy",
-        # style-src allows same-origin stylesheets only; the templates still
-        # use style="" attributes while the design system is migrated, so that
-        # allowance is narrowed to style-src-attr and cannot smuggle in a
-        # <style> block.
+        # Stylesheets are same-origin only. The templates carry no inline
+        # style attributes, so no unsafe-inline allowance is needed; the few
+        # runtime show/hide helpers assign element.style properties, which CSP
+        # does not restrict.
         "default-src 'self'; img-src 'self' data: blob:; "
-        "style-src 'self'; style-src-attr 'unsafe-inline'; "
+        "style-src 'self'; "
         "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     )
     if request.url.path.startswith(_SENSITIVE_PREFIXES):

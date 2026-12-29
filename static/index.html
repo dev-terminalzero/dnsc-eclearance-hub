@@ -52,7 +52,7 @@
               <div
                 class="dropdown-detail-row"
                 id="dropdownOfficeRow"
-                style="display: none"
+                hidden
               >
                 <span class="detail-label">Assigned Office:</span>
                 <span class="detail-value" id="dropdownOfficeValue">—</span>
@@ -70,8 +70,8 @@
             </div>
           </div>
           <!-- Hidden compatibility proxies -->
-          <span id="sessionIndicator" style="display: none"></span>
-          <button id="authBtn" style="display: none"></button>
+          <span id="sessionIndicator" hidden></span>
+          <button id="authBtn" hidden></button>
         </div>
       </div>
     </header>
@@ -81,13 +81,13 @@
       <button id="tabBtnLookup" class="tab-btn active" data-action="show-tab" data-tab="tab-lookup">
         Student Clearance
       </button>
-      <button id="tabBtnOffices" class="tab-btn" style="display: none;" data-action="show-tab" data-tab="tab-offices">
+      <button id="tabBtnOffices" class="tab-btn" hidden data-action="show-tab" data-tab="tab-offices">
         Office Sign-Off
       </button>
       <button id="tabBtnVerify" class="tab-btn" data-action="show-tab" data-tab="tab-verify">
         QR Slip Verifier
       </button>
-      <button id="tabBtnAdmin" class="tab-btn" style="display: none;" data-action="show-tab" data-tab="tab-admin">
+      <button id="tabBtnAdmin" class="tab-btn" hidden data-action="show-tab" data-tab="tab-admin">
         Admin & Ingestion
       </button>
     </div>
@@ -98,13 +98,7 @@
         <div class="card">
           <h2>Student Clearance Status & Certificate</h2>
           <div
-            style="
-              display: flex;
-              gap: 0.5rem;
-              align-items: center;
-              flex-wrap: wrap;
-            "
-            class="alert alert-info"
+            class="alert alert-info u-gap-05rem u-items-center u-wrap u-d-flex"
           >
             Official clearance certificates can be printed for both cleared
             students and students with pending departmental deficiencies.
@@ -123,67 +117,57 @@
               <span>Once all 4 offices show <em>CLEARED</em>, print or save your signed QR certificate.</span>
             </div>
           </section>
-          <form
+          <form class="u-col u-gap-075rem u-maxw-650px u-d-flex"
             id="studentSearchForm"
             data-submit-action="search-student"
-            style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 650px;"
           >
-            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              <input
+            <div class="u-gap-05rem u-wrap u-d-flex">
+              <input class="u-flex-1 u-minw-200px"
                 type="text"
                 id="searchStudentId"
                 placeholder="Student ID (e.g. 2026-29417)"
-                required
-                style="flex: 1; min-width: 200px;"
-              />
-              <input
+                required />
+              <input class="u-flex-1 u-minw-220px"
                 type="text"
                 id="searchAuthFactor"
                 placeholder="DNSC Email or Last Name (2FA Verification)"
-                required
-                style="flex: 1; min-width: 220px;"
-              />
+                required />
               <button
                 type="submit"
-                class="btn btn-primary"
-                style="white-space: nowrap !important; min-width: max-content !important;"
+                class="btn btn-primary u-ws-nowrap u-minw-max-content"
               >
                 Verify & Lookup Status
               </button>
             </div>
-            <div style="font-size: 0.8rem; color: var(--text-muted);">
+            <div class="u-fs-08rem u-text-muted">
               Identity Challenge: Enter your registered Student ID along with your institutional email (or registered surname) to validate ownership under RA 10173.
             </div>
           </form>
 
           <details class="info-disclosure" aria-label="Verify with DNSC Email OTP">
             <summary>Verify with DNSC Email OTP (6-digit code)</summary>
-            <div style="display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.65rem; max-width: 520px;">
-              <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                <input
+            <div class="u-col u-gap-06rem u-mt-065rem u-maxw-520px u-d-flex">
+              <div class="u-gap-05rem u-wrap u-d-flex">
+                <input class="u-flex-1 u-minw-190px"
                   type="text"
                   id="otpStudentId"
-                  placeholder="Student ID (e.g., 2026-29417)"
-                  style="flex: 1; min-width: 190px;"
-                />
+                  placeholder="Student ID (e.g., 2026-29417)" />
                 <button type="button" id="requestOtpBtn" class="btn btn-primary" data-action="request-otp">
                   Send 6-Digit Code
                 </button>
               </div>
-              <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                <input
+              <div class="u-gap-05rem u-wrap u-d-flex">
+                <input class="u-flex-1 u-minw-190px"
                   type="text"
                   id="otpCodeInput"
                   inputmode="numeric"
                   maxlength="6"
-                  placeholder="Enter 6-digit code"
-                  style="flex: 1; min-width: 190px;"
-                />
+                  placeholder="Enter 6-digit code" />
                 <button type="button" id="verifyOtpBtn" class="btn btn-primary" data-action="verify-otp">
                   Verify Code
                 </button>
               </div>
-              <div id="otpStatusMsg" role="status" aria-live="polite" style="font-size: 0.85rem; color: var(--text-muted);"></div>
+              <div class="u-fs-085rem u-text-muted" id="otpStatusMsg" role="status" aria-live="polite"></div>
             </div>
           </details>
 
@@ -195,7 +179,7 @@
               <div><strong>Accounting</strong><br />accounting@dnsc.edu.ph<br /><span class="muted">Mon–Fri, 8:00 AM–5:00 PM</span></div>
               <div><strong>OSA</strong><br />osa@dnsc.edu.ph<br /><span class="muted">Mon–Fri, 8:00 AM–5:00 PM</span></div>
             </div>
-            <p class="muted" style="margin: 0.5rem 0 0; font-size: 0.82rem;">
+            <p class="muted u-m-05rem-0-0 u-fs-082rem">
               For stalled requests or record disputes, contact the specific office above with your Student ID and supporting receipt or clearance slip.
             </p>
           </details>
@@ -212,21 +196,14 @@
         </div>
 
         <!-- Student Clearance Display Card -->
-        <div id="studentDetailsCard" class="card" style="display: none">
-          <div
-            style="
-              display: flex;
-              justify-content: space-between;
-              align-items: flex-start;
-              flex-wrap: wrap;
-              gap: 1rem;
-            "
+        <div id="studentDetailsCard" class="card" hidden>
+          <div class="u-justify-space-between u-items-flex-start u-wrap u-gap-1rem u-d-flex"
           >
             <div>
-              <h2 id="stuName" style="border: none; margin-bottom: 0.25rem">
+              <h2 class="u-no-border u-mb-025rem" id="stuName">
                 -
               </h2>
-              <p style="color: var(--text-muted); font-size: 0.9rem">
+              <p class="u-text-muted u-fs-09rem">
                 Student ID: <strong id="stuId">-</strong> (Masked:
                 <span id="stuMasked">-</span>) | Program:
                 <strong id="stuProg">-</strong> | Year Level:
@@ -234,13 +211,7 @@
               </p>
             </div>
             <!-- ACTION BUTTONS: STATUS BADGE + PRINT BUTTON + 1-CLICK FAST-CLEAR -->
-            <div
-              style="
-                display: flex;
-                align-items: center;
-                gap: 0.5rem;
-                flex-wrap: wrap;
-              "
+            <div class="u-items-center u-gap-05rem u-wrap u-d-flex"
             >
               <span id="stuOverallBadge" class="badge badge-warning">HOLD</span>
               <button
@@ -254,7 +225,7 @@
                 id="adminClearBtn"
                 class="btn btn-primary btn-sm"
                 data-action="fast-clear"
-                style="display: none"
+                hidden
               >
                 Admin 1-Click Clear
               </button>
@@ -281,7 +252,7 @@
               aria-valuenow="0"
               aria-valuetext="No office has cleared yet"
             >
-              <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+              <div id="progressFill" class="progress-fill u-w-0pct"></div>
             </div>
             <p id="progressSummary" class="progress-summary">
               No clearance data loaded yet.
@@ -293,15 +264,7 @@
             ></ol>
           </section>
 
-          <div
-            style="
-              margin-top: 1rem;
-              padding: 0.75rem;
-              background: #f8fafc;
-              border-radius: 6px;
-              font-size: 0.85rem;
-              border: 1px solid #e2e8f0;
-            "
+          <div class="u-mt-1rem u-p-075rem u-bg-f8fafc u-radius-6px u-fs-085rem u-border-1px-solid-e2e8f0"
           >
             Statutory SLA Target Date: <strong id="slaTarget">-</strong> (<span
               id="slaDays"
@@ -310,7 +273,7 @@
             business days compliance window)
           </div>
 
-          <table style="margin-top: 1.25rem">
+          <table class="u-mt-125rem">
             <thead>
               <tr>
                 <th>Office / Department</th>
@@ -325,21 +288,13 @@
 
           <!-- QR Certificate Box -->
           <div id="qrContainer">
-            <div
-              style="
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 1rem;
-                flex-wrap: wrap;
-                gap: 0.5rem;
-              "
+            <div class="u-justify-space-between u-items-center u-mb-1rem u-wrap u-gap-05rem u-d-flex"
             >
-              <div style="text-align: left">
-                <h3 style="color: var(--success); margin-bottom: 0.25rem">
+              <div class="u-ta-left">
+                <h3 class="u-text-success u-mb-025rem">
                   Official Digital Clearance Certificate Issued
                 </h3>
-                <p style="font-size: 0.85rem; color: var(--text-muted)">
+                <p class="u-fs-085rem u-text-muted">
                   Cryptographically signed by Davao del Norte State College
                   Security Engine (HS256 + Live DB State Fingerprint).
                 </p>
@@ -349,13 +304,8 @@
               </button>
             </div>
             <div id="qrcode"></div>
-            <div style="margin-top: 1rem; text-align: left">
-              <p
-                style="
-                  font-size: 0.8rem;
-                  font-weight: 600;
-                  color: var(--text-muted);
-                "
+            <div class="u-mt-1rem u-ta-left">
+              <p class="u-fs-08rem u-fw-600 u-text-muted"
               >
                 Signed JWT Clearance Slip Token:
               </p>
@@ -378,25 +328,18 @@
           </button>
         </div>
 
-        <div id="officePortalContent" style="display: none">
+        <div id="officePortalContent" hidden>
           <div class="card">
             <h2>Office Clearance Operations Portal</h2>
-            <div
-              style="
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 1rem;
-              "
+            <div class="u-justify-space-between u-items-center u-mb-1rem u-d-flex"
             >
-              <div style="display: flex; align-items: center; gap: 0.5rem">
-                <label style="margin: 0; font-weight: 600"
+              <div class="u-items-center u-gap-05rem u-d-flex">
+                <label class="u-m-0 u-fw-600"
                   >Active Office:</label
                 >
-                <select
+                <select class="u-w-260px"
                   id="officeSelect"
                   data-change-action="reload-queue"
-                  style="width: 260px"
                 >
                   <option value="LIBRARY">College Library</option>
                   <option value="ACCOUNTING">Accounting & Bursar Office</option>
@@ -404,41 +347,19 @@
                   <option value="REGISTRAR">Office of the Registrar</option>
                 </select>
               </div>
-              <div
-                style="
-                  display: flex;
-                  align-items: center;
-                  gap: 0.85rem;
-                  flex-wrap: wrap;
-                "
+              <div class="u-items-center u-gap-085rem u-wrap u-d-flex"
               >
-                <label
-                  style="
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 0.35rem;
-                    font-size: 0.8rem;
-                    color: var(--text-muted);
-                    cursor: pointer;
-                    margin: 0;
-                  "
+                <label class="u-items-center u-gap-035rem u-fs-08rem u-text-muted u-pointer u-m-0 u-d-inline-flex"
                 >
-                  <input
+                  <input class="u-pointer"
                     type="checkbox"
                     id="autoPollToggle"
                     checked
-                    data-change-action="toggle-autopoll"
-                    style="cursor: pointer"
-                  />
+                    data-change-action="toggle-autopoll" />
                   Auto-sync
                 </label>
-                <span
+                <span class="u-fs-08rem u-text-muted u-fw-500"
                   id="queueLastUpdated"
-                  style="
-                    font-size: 0.8rem;
-                    color: var(--text-muted);
-                    font-weight: 500;
-                  "
                   >Active</span
                 >
                 <button
@@ -453,12 +374,7 @@
           </div>
 
           <div class="card">
-            <div
-              style="
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-              "
+            <div class="u-justify-space-between u-items-center u-d-flex"
             >
               <h2>Pending Clearance Holds Queue</h2>
               <span id="queueCountBadge" class="badge badge-info"
@@ -466,28 +382,13 @@
               >
             </div>
             <div id="officeMsg"></div>
-            <div
-              style="
-                margin: 1rem 0;
-                display: flex;
-                gap: 0.5rem;
-                max-width: 600px;
-                align-items: center;
-              "
+            <div class="u-m-1rem-0 u-gap-05rem u-maxw-600px u-items-center u-d-flex"
             >
-              <input
+              <input class="u-flex-1 u-p-05rem-075rem u-border-1px-solid-border u-radius-4px u-fs-09rem"
                 type="text"
                 id="queueSearchInput"
                 placeholder="Filter queue by Student ID, Name, Program, or Reason..."
-                data-input-action="filter-queue"
-                style="
-                  flex: 1;
-                  padding: 0.5rem 0.75rem;
-                  border: 1px solid var(--border);
-                  border-radius: 4px;
-                  font-size: 0.9rem;
-                "
-              />
+                data-input-action="filter-queue" />
               <button
                 type="button"
                 class="btn btn-outline"
@@ -509,9 +410,8 @@
               </thead>
               <tbody id="officeQueueTbody">
                 <tr>
-                  <td
+                  <td class="u-ta-center u-text-muted"
                     colspan="6"
-                    style="text-align: center; color: var(--text-muted)"
                   >
                     Loading office queue...
                   </td>
@@ -536,47 +436,34 @@
             database revocations.
           </div>
           <!-- QR Code Image Drop & File Scanner Zone -->
-          <div
+          <div class="u-border-2px-dashed-primary u-radius-radius u-bg-pearl u-p-125rem u-ta-center u-mb-125rem u-pointer u-transition-all-02s-ease"
             id="qrDropZone"
-            style="
-              border: 2px dashed var(--primary);
-              border-radius: var(--radius);
-              background: var(--pearl);
-              padding: 1.25rem;
-              text-align: center;
-              margin-bottom: 1.25rem;
-              cursor: pointer;
-              transition: all 0.2s ease;
-            "
             data-action="pick-qr-image"
             data-dropzone="qr"
-            
-            
+
           >
             <input
               type="file"
               id="qrImageInput"
               accept="image/*"
-              style="display: none"
-              data-change-action="qr-upload"
-            />
-            <div style="font-weight: 700; color: var(--primary); font-size: 0.95rem;">
+              hidden
+              data-change-action="qr-upload" />
+            <div class="u-fw-700 u-text-primary u-fs-095rem">
               Upload or Drop QR Code Image (PNG / JPG / Screenshot)
             </div>
-            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.35rem;">
+            <div class="u-fs-08rem u-text-muted u-mt-035rem">
               Click to select or drag & drop a saved clearance slip QR code image to scan and verify instantly.
             </div>
           </div>
 
           <form data-submit-action="verify-slip">
-            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem;">
-              <button type="submit" class="btn btn-primary" style="white-space: nowrap !important; min-width: max-content !important;">
+            <div class="u-gap-05rem u-wrap u-mb-1rem u-d-flex">
+              <button type="submit" class="btn btn-primary u-ws-nowrap u-minw-max-content">
                 Verify Slip Authenticity
               </button>
               <button
                 type="button"
-                class="btn btn-outline"
-                style="white-space: nowrap !important; min-width: max-content !important;"
+                class="btn btn-outline u-ws-nowrap u-minw-max-content"
                 data-action="load-last-token"
               >
                 Paste Last Generated Slip
@@ -584,19 +471,18 @@
             </div>
 
             <!-- Collapsible Token Input for Non-Tech UI with Tamper Testing Support -->
-            <details style="background: var(--pearl); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 1rem; margin-top: 0.5rem;">
-              <summary style="cursor: pointer; font-weight: 600; color: var(--primary); font-size: 0.875rem;">
+            <details class="u-bg-pearl u-border-1px-solid-border u-radius-radius u-p-075rem-1rem u-mt-05rem">
+              <summary class="u-pointer u-fw-600 u-text-primary u-fs-0875rem">
                 Advanced Mode: Inspect Token Payload & Manual Tamper Testing
               </summary>
-              <div class="form-group" style="margin-top: 0.75rem;">
-                <label style="font-size: 0.8rem; color: var(--text-muted);">
+              <div class="form-group u-mt-075rem">
+                <label class="u-fs-08rem u-text-muted">
                   Cryptographic JWT Token Payload (Auto-populated by QR image scan or Paste bridge)
                 </label>
-                <textarea
+                <textarea class="u-ff-monospace u-fs-08rem"
                   id="verifyTokenInput"
                   rows="3"
                   placeholder="Paste or inspect the raw clearance slip token here..."
-                  style="font-family: monospace; font-size: 0.8rem;"
                   required
                 ></textarea>
               </div>
@@ -604,38 +490,22 @@
           </form>
         </div>
 
-        <div id="verifyResultCard" class="card" style="display: none">
+        <div id="verifyResultCard" class="card" hidden>
           <h2>Cryptographic Verification Result</h2>
           <div id="verifyAlert"></div>
-          <div
+          <div class="u-mt-1rem u-fs-095rem"
             id="verifyDetails"
-            style="margin-top: 1rem; font-size: 0.95rem"
           ></div>
 
-          <div
+          <div class="u-mt-15rem u-pt-1rem u-bt-1px-dashed-border"
             id="tamperSection"
-            style="
-              margin-top: 1.5rem;
-              padding-top: 1rem;
-              border-top: 1px dashed var(--border);
-              display: none;
-            "
+            hidden
           >
-            <h3
-              style="
-                font-size: 1rem;
-                color: var(--primary);
-                margin-bottom: 0.5rem;
-              "
+            <h3 class="u-fs-1rem u-text-primary u-mb-05rem"
             >
               Panel Demonstration: Real-Time Revocation Test
             </h3>
-            <p
-              style="
-                font-size: 0.85rem;
-                color: var(--text-muted);
-                margin-bottom: 0.75rem;
-              "
+            <p class="u-fs-085rem u-text-muted u-mb-075rem"
             >
               Click below to introduce an un-cleared hold in the database for
               this student. Then re-verify to demonstrate instant
@@ -667,7 +537,7 @@
           </button>
         </div>
 
-        <div id="adminPortalContent" style="display: none">
+        <div id="adminPortalContent" hidden>
           <!-- Upstream Telemetry Bar -->
           <div class="telemetry-bar">
             <div class="telemetry-item">
@@ -690,7 +560,7 @@
 
           <div class="card">
             <h2>Ingestion Pipeline Management & Reports</h2>
-            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap">
+            <div class="u-gap-05rem u-wrap u-d-flex">
               <button class="btn btn-gold" data-action="ingest">
                 Trigger Ingestion Pipeline
               </button>
@@ -709,32 +579,32 @@
             </div>
           </div>
 
-          <div class="grid grid-4" style="margin-bottom: 1.5rem">
+          <div class="grid grid-4 u-mb-15rem">
             <div class="stat-card">
               <div class="stat-lbl">Registrar Synced</div>
               <div class="stat-val" id="statRegistrar">0</div>
-              <div style="font-size: 0.75rem; color: var(--text-muted)">
+              <div class="u-fs-075rem u-text-muted">
                 Active Students Synced
               </div>
             </div>
             <div class="stat-card gold">
               <div class="stat-lbl">Library Records</div>
               <div class="stat-val" id="statLibrary">0</div>
-              <div style="font-size: 0.75rem; color: var(--text-muted)">
+              <div class="u-fs-075rem u-text-muted">
                 Aggregated Multi-cards
               </div>
             </div>
             <div class="stat-card">
               <div class="stat-lbl">Accounting Records</div>
               <div class="stat-val" id="statAccounting">0</div>
-              <div style="font-size: 0.75rem; color: var(--text-muted)">
+              <div class="u-fs-075rem u-text-muted">
                 Sanitized Balances
               </div>
             </div>
             <div class="stat-card danger">
               <div class="stat-lbl">Active Holds</div>
               <div class="stat-val" id="statHolds">0</div>
-              <div style="font-size: 0.75rem; color: var(--text-muted)">
+              <div class="u-fs-075rem u-text-muted">
                 Across All 4 Offices
               </div>
             </div>
@@ -745,18 +615,17 @@
             <table>
               <thead>
                 <tr>
-                  <th style="width: 50px;">ID</th>
-                  <th style="width: 90px;">Office</th>
+                  <th class="u-w-50px">ID</th>
+                  <th class="u-w-90px">Office</th>
                   <th>Quarantined Record & Source</th>
-                  <th style="width: 320px;">Diagnostic Anomaly & Policy Violation</th>
-                  <th style="width: 150px;">Timestamp</th>
+                  <th class="u-w-320px">Diagnostic Anomaly & Policy Violation</th>
+                  <th class="u-w-150px">Timestamp</th>
                 </tr>
               </thead>
               <tbody id="quarantineTbody">
                 <tr>
-                  <td
+                  <td class="u-ta-center u-text-muted"
                     colspan="5"
-                    style="text-align: center; color: var(--text-muted)"
                   >
                     No rejections logged.
                   </td>
@@ -771,73 +640,33 @@
     <!-- PRINTABLE CERTIFICATE / DEFICIENCY REPORT TEMPLATE (Formatted for Print) -->
     <div
       id="printableSlip"
-      style="
-        display: none;
-        font-family: &quot;Times New Roman&quot;, Times, serif;
-        padding: 40px;
-        max-width: 800px;
-        margin: 0 auto;
-        color: #000;
-        background: #fff;
-      "
+      hidden
     >
-      <div
-        style="
-          text-align: center;
-          border-bottom: 2px solid #000;
-          padding-bottom: 15px;
-          margin-bottom: 20px;
-        "
+      <div class="u-ta-center u-bb-2px-solid-000 u-pb-15px u-mb-20px"
       >
-        <p
-          style="
-            margin: 0;
-            font-size: 13px;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-          "
+        <p class="u-m-0 u-fs-13px u-tt-uppercase u-ls-1px"
         >
           Republic of the Philippines
         </p>
-        <h1
-          style="
-            margin: 4px 0;
-            font-size: 22px;
-            font-weight: bold;
-            text-transform: uppercase;
-          "
+        <h1 class="u-m-4px-0 u-fs-22px u-fw-bold u-tt-uppercase"
         >
           Davao del Norte State College
         </h1>
-        <p style="margin: 0; font-size: 12px; color: #333">
+        <p class="u-m-0 u-fs-12px u-text-333">
           New Visayas, Panabo City, Davao del Norte 8105
         </p>
-        <p style="margin: 2px 0 0 0; font-size: 11px; font-style: italic">
+        <p class="u-m-2px-0-0-0 u-fs-11px u-fstyle-italic">
           Office of the College Registrar • Academic Integration & Clearance Hub
         </p>
       </div>
 
-      <h2
+      <h2 class="u-ta-center u-td-underline u-mb-20px u-fs-18px u-ls-05px"
         id="printDocTitle"
-        style="
-          text-align: center;
-          text-decoration: underline;
-          margin-bottom: 20px;
-          font-size: 18px;
-          letter-spacing: 0.5px;
-        "
       >
         OFFICIAL CERTIFICATE OF CLEARANCE
       </h2>
 
-      <div
-        style="
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 10px;
-          margin-bottom: 15px;
-          font-size: 14px;
-        "
+      <div class="u-gtc-1fr-1fr u-gap-10px u-mb-15px u-fs-14px u-d-grid"
       >
         <div>
           <p><strong>Student Name:</strong> <span id="printName">-</span></p>
@@ -860,46 +689,27 @@
         </div>
       </div>
 
-      <div
+      <div class="u-mb-15px u-fs-12px u-p-6px u-bg-f5f5f5 u-border-1px-solid-ddd"
         id="printStatusNotice"
-        style="
-          margin-bottom: 15px;
-          font-size: 12px;
-          padding: 6px;
-          background: #f5f5f5;
-          border: 1px solid #ddd;
-        "
       >
         <!-- Injected dynamically -->
       </div>
 
-      <table
-        style="
-          width: 100%;
-          border-collapse: collapse;
-          margin-bottom: 20px;
-          font-size: 13px;
-        "
+      <table class="u-w-100pct u-bcollapse u-mb-20px u-fs-13px"
       >
         <thead>
-          <tr style="background: #f2f2f2">
-            <th style="border: 1px solid #000; padding: 8px; text-align: left">
+          <tr class="u-bg-f2f2f2">
+            <th class="u-border-1px-solid-000 u-p-8px u-ta-left">
               Office / Department
             </th>
-            <th
-              style="
-                border: 1px solid #000;
-                padding: 8px;
-                text-align: center;
-                width: 100px;
-              "
+            <th class="u-border-1px-solid-000 u-p-8px u-ta-center u-w-100px"
             >
               Status
             </th>
-            <th style="border: 1px solid #000; padding: 8px; text-align: left">
+            <th class="u-border-1px-solid-000 u-p-8px u-ta-left">
               Cleared By / Remarks
             </th>
-            <th style="border: 1px solid #000; padding: 8px; text-align: left">
+            <th class="u-border-1px-solid-000 u-p-8px u-ta-left">
               Timestamp
             </th>
           </tr>
@@ -909,15 +719,7 @@
         </tbody>
       </table>
 
-      <div
-        style="
-          font-size: 11px;
-          margin-bottom: 25px;
-          line-height: 1.5;
-          color: #444;
-          border-left: 3px solid #000;
-          padding-left: 10px;
-        "
+      <div class="u-fs-11px u-mb-25px u-lh-15 u-text-444 u-bl-3px-solid-000 u-pl-10px"
       >
         <strong>Security & Regulatory Note:</strong> Clearances are processed
         pursuant to the DNSC Academic Code and Republic Act No. 11032. Official
@@ -925,50 +727,28 @@
         tokens anchored to the live database state-fingerprint.
       </div>
 
-      <div
-        style="
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-end;
-          margin-top: 25px;
-        "
+      <div class="u-justify-space-between u-items-flex-end u-mt-25px u-d-flex"
       >
-        <div style="text-align: center">
-          <div
+        <div class="u-ta-center">
+          <div class="u-w-110px u-h-110px u-m-0-auto u-p-5px u-border-1px-solid-ccc u-justify-center u-items-center u-d-flex"
             id="printQR"
-            style="
-              width: 110px;
-              height: 110px;
-              margin: 0 auto;
-              padding: 5px;
-              border: 1px solid #ccc;
-              display: flex;
-              justify-content: center;
-              align-items: center;
-            "
           ></div>
-          <p
+          <p class="u-fs-10px u-mt-6px u-fw-bold"
             id="printQRLabel"
-            style="font-size: 10px; margin-top: 6px; font-weight: bold"
           >
             Scan to Cryptographically Verify
           </p>
         </div>
-        <div style="text-align: center; min-width: 250px">
-          <div
-            style="
-              border-top: 1.5px solid #000;
-              margin-top: 50px;
-              padding-top: 5px;
-            "
+        <div class="u-ta-center u-minw-250px">
+          <div class="u-bt-15px-solid-000 u-mt-50px u-pt-5px"
           >
-            <p style="font-weight: bold; margin: 0; font-size: 14px">
+            <p class="u-fw-bold u-m-0 u-fs-14px">
               COLLEGE REGISTRAR
             </p>
-            <p style="margin: 0; font-size: 11px; color: #555">
+            <p class="u-m-0 u-fs-11px u-text-555">
               Davao del Norte State College
             </p>
-            <p style="font-size: 10px; margin-top: 4px">
+            <p class="u-fs-10px u-mt-4px">
               Date: <span id="printDate">-</span>
             </p>
           </div>
@@ -980,37 +760,22 @@
     <div id="loginModal" class="modal-overlay">
       <div class="modal-box">
         <div class="modal-header">
-          <h3 style="font-size: 1.1rem">DNSC Staff Authentication</h3>
-          <button
+          <h3 class="u-fs-11rem">DNSC Staff Authentication</h3>
+          <button class="u-bg-none u-no-border u-text-white u-fs-12rem u-pointer"
             data-action="close-login"
-            style="
-              background: none;
-              border: none;
-              color: white;
-              font-size: 1.2rem;
-              cursor: pointer;
-            "
           >
             &times;
           </button>
         </div>
         <div class="modal-body">
-          <div
+          <div class="u-mb-1rem u-p-06rem u-bg-f1f5f9 u-radius-6px u-fs-085rem"
             id="demoQuickFillBlock"
-            style="
-              display: none;
-              margin-bottom: 1rem;
-              padding: 0.6rem;
-              background: #f1f5f9;
-              border-radius: 6px;
-              font-size: 0.85rem;
-            "
+            hidden
           >
-            <label style="margin-bottom: 0.25rem">Panel Demo Quick-Fill:</label>
-            <select
+            <label class="u-mb-025rem">Panel Demo Quick-Fill:</label>
+            <select class="u-p-04rem"
               id="quickFillSelect"
               data-change-action="quick-fill"
-              style="padding: 0.4rem"
             >
               <option value="">-- Select Role for 1-Click Fill --</option>
               <option value="registrar_admin">
@@ -1046,18 +811,12 @@
                 autocomplete="current-password"
               />
             </div>
-            <div
+            <div class="u-text-danger u-fs-085rem u-mt-05rem"
               id="loginError"
-              style="
-                color: var(--danger);
-                font-size: 0.85rem;
-                margin-top: 0.5rem;
-              "
             ></div>
             <button
               type="submit"
-              class="btn btn-primary"
-              style="width: 100%; margin-top: 0.5rem"
+              class="btn btn-primary u-w-100pct u-mt-05rem"
             >
               Authenticate Session
             </button>
