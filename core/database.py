@@ -1,6 +1,5 @@
 from typing import Generator
 from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase, Session
 from core.config import settings
 
@@ -15,16 +14,24 @@ engine = create_engine(
 )
 
 
-if _is_sqlite:
+def set_sqlite_pragma(dbapi_connection, connection_record) -> None:
+    """Apply the SQLite PRAGMAs to one new DB-API connection.
 
-    @event.listens_for(Engine, "connect")
-    def set_sqlite_pragma(dbapi_connection, connection_record) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL;")
-        cursor.execute("PRAGMA synchronous=NORMAL;")
-        cursor.execute("PRAGMA busy_timeout=5000;")
-        cursor.execute("PRAGMA foreign_keys=ON;")
-        cursor.close()
+    Registered against *this* engine rather than the ``Engine`` class: a
+    class-level listener would also reconfigure every other engine in the
+    process (tests, Alembic, sibling apps), which is surprising and can break
+    their isolation.
+    """
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL;")
+    cursor.execute("PRAGMA synchronous=NORMAL;")
+    cursor.execute("PRAGMA busy_timeout=5000;")
+    cursor.execute("PRAGMA foreign_keys=ON;")
+    cursor.close()
+
+
+if _is_sqlite:
+    event.listen(engine, "connect", set_sqlite_pragma)
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=True, bind=engine)

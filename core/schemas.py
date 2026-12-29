@@ -6,6 +6,32 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from core.models import OfficeType, ClearanceStatus
 
 STUDENT_ID_REGEX = re.compile(r"^\d{4}-\d{5}$")
+
+# Registrar enrolment statuses the Hub knows how to act on.
+#  - ENROLLED  -> Registrar clearance requirement satisfied.
+#  - LOA       -> Registrar hold (clearance withheld while on leave).
+#  - the rest  -> known non-enrolled statuses; also held, never cleared.
+# Anything outside this set (for example a typo such as "ENROLED") is a
+# data-quality problem and is quarantined instead of being guessed at, because
+# guessing here means granting a clearance that was never earned.
+REGISTRAR_ENROLLED_STATUS = "ENROLLED"
+REGISTRAR_LOA_STATUS = "LOA"
+REGISTRAR_INACTIVE_STATUSES = frozenset(
+    {
+        "AWOL",
+        "DROPPED",
+        "GRADUATED",
+        "INACTIVE",
+        "SHIFTED",
+        "SUSPENDED",
+        "TRANSFERRED",
+        "WITHDRAWN",
+    }
+)
+REGISTRAR_KNOWN_STATUSES = (
+    frozenset({REGISTRAR_ENROLLED_STATUS, REGISTRAR_LOA_STATUS})
+    | REGISTRAR_INACTIVE_STATUSES
+)
 NAME_FORMAT_REGEX = re.compile(r"^[A-Z\s\-]+,\s+[A-Za-z\s\.\-]+(?:\s+[A-Za-z0-9\.\-]+)*$")
 
 PROGRAM_CANONICAL_MAP = {
@@ -71,6 +97,18 @@ class RegistrarStudentItem(BaseModel):
         if code not in PROGRAM_CANONICAL_MAP:
             raise ValueError(f"Unknown academic program code: {code}")
         return PROGRAM_CANONICAL_MAP[code]
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: str) -> str:
+        status = str(v).strip().upper()
+        if status not in REGISTRAR_KNOWN_STATUSES:
+            raise ValueError(
+                f"Unrecognised registrar enrolment status: '{status}'. "
+                "Expected one of: "
+                + ", ".join(sorted(REGISTRAR_KNOWN_STATUSES))
+            )
+        return status
 
     @property
     def full_name(self) -> str:

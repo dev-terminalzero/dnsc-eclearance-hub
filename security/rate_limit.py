@@ -86,6 +86,11 @@ class LoginLockoutTracker:
 
 login_lockout = LoginLockoutTracker(max_failures=5, lockout_seconds=60)
 
+# Failed HTTP Basic attempts (staff endpoints, curl, scripts). Only failures
+# consume quota, so an office queue that polls every few seconds is never
+# throttled while username spraying from one address is cut off quickly.
+auth_failure_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
+
 
 def client_ip(request: Request) -> str:
     from core.config import settings

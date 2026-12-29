@@ -13,6 +13,11 @@
         --text-muted: #48634e;
         --danger: #a92219;
         --warning: #9c6d00;
+        /* Defined here because .btn-success, .stat-card.success and the
+           clearance progress bar all reference these tokens. */
+        --success: #1e7e48;
+        --text: #122116;
+        --card-bg: #ffffff;
       }
       * {
         box-sizing: border-box;
@@ -1008,3 +1013,352 @@ tbody tr:hover {
   border: 1px solid var(--border);
   overflow: hidden;
 }
+
+/* =========================================================================
+   Clearance Status Progress Bar (Student Clearance tab)
+   Hybrid progress bar + per-office steps. Colours come from the DNSC palette
+   and every state is also labelled in text, so colour is never the only cue.
+   ========================================================================= */
+.progress-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--pearl);
+}
+.progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.progress-head h3 {
+  margin: 0;
+  border: none;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+.progress-percent {
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary);
+}
+.progress-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: #e3ede6;
+}
+.progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), var(--primary-light));
+  transition: width 240ms ease-out;
+}
+.progress-panel.has-holds .progress-fill {
+  background: linear-gradient(90deg, var(--gold-dark), var(--gold));
+}
+.progress-panel.is-complete .progress-fill {
+  background: linear-gradient(90deg, var(--primary-dark), var(--success));
+}
+.progress-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.progress-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 0.45rem;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  font-size: 0.78rem;
+  line-height: 1.25;
+  color: var(--text-dark);
+}
+.progress-step-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #b6c9bb;
+}
+.progress-step-name {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+.progress-step-state {
+  margin-left: auto;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.progress-step.is-cleared {
+  border-color: #b9dfc6;
+  background: #effaf2;
+}
+.progress-step.is-cleared .progress-step-dot {
+  background: var(--success);
+}
+.progress-step.is-cleared .progress-step-state {
+  color: var(--success);
+}
+.progress-step.is-hold {
+  border-color: #f0b8b4;
+  background: #fdf1f0;
+}
+.progress-step.is-hold .progress-step-dot {
+  background: var(--danger);
+}
+.progress-step.is-hold .progress-step-state {
+  color: var(--danger);
+}
+.progress-step.is-pending .progress-step-dot {
+  background: var(--gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
+}
+
+@media print {
+  .progress-panel {
+    display: none !important;
+  }
+}
+
+/* Was the inline style on #printableSlip: the printed slip is a document, so it
+   keeps its own serif face and page margins instead of the app's design system. */
+#printableSlip {
+  font-family: "Times New Roman", Times, serif;
+  padding: 40px;
+  max-width: 800px;
+  margin: 0 auto;
+  color: #000;
+  background: #fff;
+}
+
+/* Templates mark hidden panels with the hidden attribute. This rule has to win
+   over component display values; the one intended escape hatch is the print
+   override on #printableSlip, whose id selector is more specific. */
+[hidden] { display: none !important; }
+.u-d-flex { display: flex; }
+.u-d-grid { display: grid; }
+.u-d-inline-flex { display: inline-flex; }
+.u-d-block { display: block; }
+
+/* ------------------------------------------------------------------
+   Utilities
+   These declarations used to live in inline style attributes, which forced
+   style-src-attr 'unsafe-inline' on the whole application. The block sits
+   last on purpose: component rules and utilities have equal specificity, so
+   source order reproduces the precedence inline styles used to have.
+   display lives in the [hidden] rule and the four .u-d-* helpers above, which
+   app.js keeps in step through the setShown() helper.
+   ------------------------------------------------------------------ */
+.u-bb-2px-solid-000 { border-bottom:2px solid #000; }
+.u-bcollapse { border-collapse:collapse; }
+.u-bg-e0f2fe { background:#e0f2fe; }
+.u-bg-e2e8f0 { background:#e2e8f0; }
+.u-bg-e8f5e9 { background:#e8f5e9; }
+.u-bg-eef2f6 { background:#eef2f6; }
+.u-bg-f1f5f9 { background:#f1f5f9; }
+.u-bg-f2f2f2 { background:#f2f2f2; }
+.u-bg-f5f5f5 { background:#f5f5f5; }
+.u-bg-f8fafc { background:#f8fafc; }
+.u-bg-fef2f2 { background:#fef2f2; }
+.u-bg-fee2e2 { background:#fee2e2; }
+.u-bg-fef3c7 { background:#fef3c7; }
+.u-bg-none { background:none; }
+.u-bg-pearl { background:var(--pearl); }
+.u-bl-3px-solid-000 { border-left:3px solid #000; }
+.u-bl-3px-solid-gold { border-left:3px solid var(--gold); }
+.u-border-1px-solid-000 { border:1px solid #000; }
+.u-border-1px-solid-bae6fd { border:1px solid #bae6fd; }
+.u-border-1px-solid-border { border:1px solid var(--border); }
+.u-border-1px-solid-c8e6c9 { border:1px solid #c8e6c9; }
+.u-border-1px-solid-cbd5e1 { border:1px solid #cbd5e1; }
+.u-border-1px-solid-ccc { border:1px solid #ccc; }
+.u-border-1px-solid-ddd { border:1px solid #ddd; }
+.u-border-1px-solid-e2e8f0 { border:1px solid #e2e8f0; }
+.u-border-1px-solid-fde68a { border:1px solid #fde68a; }
+.u-border-1px-solid-fecaca { border:1px solid #fecaca; }
+.u-border-2px-dashed-primary { border:2px dashed var(--primary); }
+.u-break-all { word-break:break-all; }
+.u-bt-15px-solid-000 { border-top:1.5px solid #000; }
+.u-bt-1px-dashed-border { border-top:1px dashed var(--border); }
+.u-col { flex-direction:column; }
+.u-ff-monospace { font-family:monospace; }
+.u-flex-1 { flex:1; }
+.u-fs-072rem { font-size:0.72rem; }
+.u-fs-075rem { font-size:0.75rem; }
+.u-fs-078rem { font-size:0.78rem; }
+.u-fs-07rem { font-size:0.7rem; }
+.u-fs-082rem { font-size:0.82rem; }
+.u-fs-083rem { font-size:0.83rem; }
+.u-fs-085rem { font-size:0.85rem; }
+.u-fs-0875rem { font-size:0.875rem; }
+.u-fs-08rem { font-size:0.8rem; }
+.u-fs-092rem { font-size:0.92rem; }
+.u-fs-095rem { font-size:0.95rem; }
+.u-fs-09rem { font-size:0.9rem; }
+.u-fs-10px { font-size:10px; }
+.u-fs-11px { font-size:11px; }
+.u-fs-11rem { font-size:1.1rem; }
+.u-fs-12px { font-size:12px; }
+.u-fs-12rem { font-size:1.2rem; }
+.u-fs-13px { font-size:13px; }
+.u-fs-14px { font-size:14px; }
+.u-fs-175rem { font-size:1.75rem; }
+.u-fs-18px { font-size:18px; }
+.u-fs-1rem { font-size:1rem; }
+.u-fs-22px { font-size:22px; }
+.u-fs-9px { font-size:9px; }
+.u-fstyle-italic { font-style:italic; }
+.u-fw-500 { font-weight:500; }
+.u-fw-600 { font-weight:600; }
+.u-fw-700 { font-weight:700; }
+.u-fw-bold { font-weight:bold; }
+.u-gap-035rem { gap:0.35rem; }
+.u-gap-05rem { gap:0.5rem; }
+.u-gap-06rem { gap:0.6rem; }
+.u-gap-075rem { gap:0.75rem; }
+.u-gap-085rem { gap:0.85rem; }
+.u-gap-10px { gap:10px; }
+.u-gap-1rem { gap:1rem; }
+.u-gtc-1fr-1fr { grid-template-columns:1fr 1fr; }
+.u-h-110px { height:110px; }
+.u-items-center { align-items:center; }
+.u-items-flex-end { align-items:flex-end; }
+.u-items-flex-start { align-items:flex-start; }
+.u-justify-center { justify-content:center; }
+.u-justify-space-between { justify-content:space-between; }
+.u-lh-14 { line-height:1.4; }
+.u-lh-15 { line-height:1.5; }
+.u-ls-05px { letter-spacing:0.5px; }
+.u-ls-1px { letter-spacing:1px; }
+.u-m-0 { margin:0; }
+.u-m-0-auto { margin:0 auto; }
+.u-m-05rem-0-0 { margin:0.5rem 0 0; }
+.u-m-1rem-0 { margin:1rem 0; }
+.u-m-2px-0-0-0 { margin:2px 0 0 0; }
+.u-m-4px-0 { margin:4px 0; }
+.u-m-4px-0-0-0 { margin:4px 0 0 0; }
+.u-maxw-520px { max-width:520px; }
+.u-maxw-600px { max-width:600px; }
+.u-maxw-650px { max-width:650px; }
+.u-mb-025rem { margin-bottom:0.25rem; }
+.u-mb-05rem { margin-bottom:0.5rem; }
+.u-mb-075rem { margin-bottom:0.75rem; }
+.u-mb-125rem { margin-bottom:1.25rem; }
+.u-mb-15px { margin-bottom:15px; }
+.u-mb-15rem { margin-bottom:1.5rem; }
+.u-mb-1rem { margin-bottom:1rem; }
+.u-mb-20px { margin-bottom:20px; }
+.u-mb-25px { margin-bottom:25px; }
+.u-mb-2px { margin-bottom:2px; }
+.u-mb-3px { margin-bottom:3px; }
+.u-mb-4px { margin-bottom:4px; }
+.u-mb-5px { margin-bottom:5px; }
+.u-minw-190px { min-width:190px; }
+.u-minw-200px { min-width:200px; }
+.u-minw-220px { min-width:220px; }
+.u-minw-250px { min-width:250px; }
+.u-minw-max-content { min-width:max-content !important; }
+.u-mt-035rem { margin-top:0.35rem; }
+.u-mt-05rem { margin-top:0.5rem; }
+.u-mt-065rem { margin-top:0.65rem; }
+.u-mt-075rem { margin-top:0.75rem; }
+.u-mt-125rem { margin-top:1.25rem; }
+.u-mt-15rem { margin-top:1.5rem; }
+.u-mt-1rem { margin-top:1rem; }
+.u-mt-25px { margin-top:25px; }
+.u-mt-2px { margin-top:2px; }
+.u-mt-3px { margin-top:3px; }
+.u-mt-4px { margin-top:4px; }
+.u-mt-50px { margin-top:50px; }
+.u-mt-6px { margin-top:6px; }
+.u-no-border { border:none; }
+.u-p-025rem-075rem { padding:0.25rem 0.75rem; }
+.u-p-04rem { padding:0.4rem; }
+.u-p-05rem-075rem { padding:0.5rem 0.75rem; }
+.u-p-06rem { padding:0.6rem; }
+.u-p-075rem { padding:0.75rem; }
+.u-p-075rem-1rem { padding:0.75rem 1rem; }
+.u-p-125rem { padding:1.25rem; }
+.u-p-15rem { padding:1.5rem; }
+.u-p-1rem { padding:1rem; }
+.u-p-3px-6px { padding:3px 6px; }
+.u-p-4px-6px { padding:4px 6px; }
+.u-p-5px { padding:5px; }
+.u-p-6px { padding:6px; }
+.u-p-8px { padding:8px; }
+.u-pb-15px { padding-bottom:15px; }
+.u-pl-10px { padding-left:10px; }
+.u-pointer { cursor:pointer; }
+.u-pt-1rem { padding-top:1rem; }
+.u-pt-5px { padding-top:5px; }
+.u-radius-0-4px-4px-0 { border-radius:0 4px 4px 0; }
+.u-radius-4px { border-radius:4px; }
+.u-radius-6px { border-radius:6px; }
+.u-radius-radius { border-radius:var(--radius); }
+.u-ta-center { text-align:center; }
+.u-ta-left { text-align:left; }
+.u-td-underline { text-decoration:underline; }
+.u-text-0369a1 { color:#0369a1; }
+.u-text-145a32 { color:#145a32; }
+.u-text-1e293b { color:#1e293b; }
+.u-text-333 { color:#333; }
+.u-text-334155 { color:#334155; }
+.u-text-444 { color:#444; }
+.u-text-555 { color:#555; }
+.u-text-888 { color:#888; }
+.u-text-92400e { color:#92400e; }
+.u-text-991b1b { color:#991b1b; }
+.u-text-danger { color:var(--danger); }
+.u-text-dark { color:var(--text-dark); }
+.u-text-muted { color:var(--text-muted); }
+.u-text-primary { color:var(--primary); }
+.u-text-success { color:var(--success); }
+.u-text-white { color:white; }
+.u-transition-all-02s-ease { transition:all 0.2s ease; }
+.u-tt-uppercase { text-transform:uppercase; }
+.u-w-0pct { width:0%; }
+.u-w-100pct { width:100%; }
+.u-w-100px { width:100px; }
+.u-w-110px { width:110px; }
+.u-w-150px { width:150px; }
+.u-w-260px { width:260px; }
+.u-w-320px { width:320px; }
+.u-w-50px { width:50px; }
+.u-w-90px { width:90px; }
+.u-wrap { flex-wrap:wrap; }
+.u-ws-nowrap { white-space:nowrap !important; }
+.u-ws-pre-wrap { white-space:pre-wrap; }

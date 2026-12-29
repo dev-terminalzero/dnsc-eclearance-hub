@@ -10,3 +10,7 @@ pytest==8.3.4
 python-dotenv==1.2.5
 reportlab==5.2.0
 alembic==1.20.1
+# PostgreSQL driver (production DATABASE_URL / CI Postgres job). Prebuilt wheels
+# cover Linux (glibc), macOS and Windows; on Alpine install libpq-dev and build
+# psycopg2 from source instead of the -binary variant.
+psycopg2-binary==2.9.10

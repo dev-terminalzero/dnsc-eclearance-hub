@@ -31,10 +31,13 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def verify_drop_file_manifest(file_path: Path, manifest_path: Path) -> bytes:
-    """
-    R14: Exact implementation of the official IT312 verify_manifest.py contract.
-    Step 1: Verify HMAC signature of the canonicalized manifest JSON (without signature key).
-    Step 2: Verify SHA-256 hash of payload file matches manifest 'sha256'.
+    """Verify a drop-folder payload against its signed manifest.
+
+    Step 1: verify the HMAC signature over the canonicalised manifest JSON
+    (everything except ``signature`` itself).
+    Step 2: verify the SHA-256 of the payload file matches the manifest's
+    ``sha256``.
+    Both comparisons are constant-time.
     """
     if not file_path.exists() or not manifest_path.exists():
         raise SecurityError(f"Missing payload or manifest file for {file_path.name}")
@@ -43,6 +46,9 @@ def verify_drop_file_manifest(file_path: Path, manifest_path: Path) -> bytes:
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception as exc:
         raise SecurityError(f"Malformed manifest JSON {manifest_path.name}: {exc}") from exc
+
+    if not isinstance(manifest_data, dict):
+        raise SecurityError(f"Manifest {manifest_path.name} is not a JSON object")
 
     required_keys = {"file", "source", "sha256", "signature"}
     if not required_keys.issubset(manifest_data.keys()):
@@ -63,14 +69,18 @@ def verify_drop_file_manifest(file_path: Path, manifest_path: Path) -> bytes:
     key = settings.STARTER_HMAC_KEY.encode("utf-8")
     expected_sig = hmac.new(key, body, hashlib.sha256).hexdigest()
 
-    if not hmac.compare_digest(expected_sig, manifest_data["signature"]):
+    signature = manifest_data["signature"]
+    if not isinstance(signature, str) or not hmac.compare_digest(expected_sig, signature):
         raise SecurityError(f"REJECTED {file_path.name}: manifest signature invalid")
 
-    # Step 2: Verify raw file SHA-256 digest
+    # Step 2: Verify raw file SHA-256 digest (constant-time, like the signature)
     raw_bytes = file_path.read_bytes()
     computed_file_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    declared_sha256 = manifest_data["sha256"]
 
-    if computed_file_sha256 != manifest_data["sha256"]:
+    if not isinstance(declared_sha256, str) or not hmac.compare_digest(
+        computed_file_sha256, declared_sha256
+    ):
         raise SecurityError(f"REJECTED {file_path.name}: file altered after signing (hash mismatch)")
 
     return raw_bytes
@@ -109,6 +119,22 @@ def decode_clearance_slip_token(token: str) -> dict[str, Any]:
         )
     except jwt.PyJWTError as exc:
         raise SecurityError(f"Invalid or expired clearance slip token: {exc}") from exc
+
+
+def fingerprint_timestamp(value: datetime | None) -> str:
+    """Render a clearance timestamp so every backend and session agrees.
+
+    SQLite hands back naive datetimes while PostgreSQL returns timezone-aware
+    ones, and a row created inside the current transaction is still aware. A
+    raw ``isoformat()`` therefore differs for the *same* instant ("...+00:00"
+    versus no offset), which would make a freshly minted slip fail its own
+    integrity check. Normalise to naive UTC with a fixed precision instead.
+    """
+    if value is None:
+        return ""
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value.isoformat(timespec="microseconds")
 
 
 def compute_state_fingerprint(records: list[tuple[str, str, str]]) -> str:

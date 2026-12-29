@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Optional, Any
 from fastapi import FastAPI, Depends, HTTPException, Request, status, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.security import (
     HTTPAuthorizationCredentials,
     HTTPBasic,
@@ -27,7 +28,6 @@ from core.database import Base, engine, get_db, SessionLocal
 from core.models import (
     Student,
     ClearanceRecord,
-    StaffSession,
     StaffUser,
     IngestionRejectionLog,
     OfficeType,
@@ -39,7 +39,9 @@ from security.crypto import (
     generate_clearance_slip_token,
     decode_clearance_slip_token,
     compute_state_fingerprint,
+    fingerprint_timestamp,
     mask_student_id,
+    SecurityError,
 )
 from security.identity import identity_challenge_matches
 from security.otp import (
@@ -48,6 +50,7 @@ from security.otp import (
     verify_student_otp,
 )
 from security.rate_limit import (
+    auth_failure_limiter,
     client_ip,
     inquiry_rate_limiter,
     login_lockout,
@@ -61,12 +64,16 @@ from security.sessions import (
     revoke_session,
 )
 from services.holidays import calculate_clearance_deadline, business_days_remaining
+from services.report_pdf import MAX_ROWS as PDF_MAX_ROWS
+from services.report_pdf import build_clearance_pdf
 from importers.pipeline import (
     scan_drop_folder,
     fetch_all_registrar_students,
     process_registrar_records,
     upsert_clearance,
 )
+
+logger = logging.getLogger("zenith.api")
 # ---------------------------------------------------------------------------
 # Local Schemas (Avoids importing missing core.schemas)
 # ---------------------------------------------------------------------------
@@ -97,29 +104,68 @@ _STAFF_SEED_ROLES = [
 ]
 
 
-def _seed_password_for(username: str, demo_password: str) -> str:
-    env_name = f"STAFF_PASSWORD_{username.upper()}"
-    return os.getenv(env_name, demo_password)
+def _seed_password_override(username: str) -> Optional[str]:
+    """Operator-supplied password for a seeded account, or None if unset."""
+    value = os.getenv(f"STAFF_PASSWORD_{username.upper()}", "").strip()
+    return value or None
 
 
 def _seed_initial_staff() -> None:
-    """Seeds the 4 default staff roles on startup if the database is fresh."""
+    """Seeds the 4 default staff roles on startup if the database is fresh.
+
+    The starter-kit demo passwords are published in this repository, so they
+    are only ever seeded while DEMO_MODE is enabled. Outside demo mode each
+    role needs its own STAFF_PASSWORD_<USERNAME> value; a role without one is
+    left uncreated and reported, because denying staff access is a safe
+    failure while seeding a publicly known password is not.
+    """
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         count = db.scalar(select(func.count()).select_from(StaffUser))
-        if count == 0:
-            db.add_all([
+        if count:
+            return
+
+        accounts: list[StaffUser] = []
+        demo_seeded: list[str] = []
+        unconfigured: list[str] = []
+
+        for username, office, demo_password, is_admin in _STAFF_SEED_ROLES:
+            password = _seed_password_override(username)
+            if password is None:
+                if not settings.DEMO_MODE:
+                    unconfigured.append(username)
+                    continue
+                password = demo_password
+                demo_seeded.append(username)
+            accounts.append(
                 StaffUser(
                     username=username,
-                    password_hash=hash_password(
-                        _seed_password_for(username, demo_password)
-                    ),
+                    password_hash=hash_password(password),
                     office=OfficeType[office],
                     is_admin=is_admin,
                 )
-                for username, office, demo_password, is_admin in _STAFF_SEED_ROLES
-            ])
+            )
+
+        if accounts:
+            db.add_all(accounts)
             db.commit()
+
+    if demo_seeded:
+        logger.warning(
+            "Seeded %d staff account(s) with the public starter-kit demo "
+            "passwords because DEMO_MODE is enabled: %s. Set "
+            "STAFF_PASSWORD_<USERNAME> and DEMO_MODE=false before a real "
+            "deployment.",
+            len(demo_seeded),
+            ", ".join(demo_seeded),
+        )
+    if unconfigured:
+        logger.error(
+            "DEMO_MODE is disabled, so these staff accounts were NOT created: "
+            "%s. Set %s and restart to provision them.",
+            ", ".join(unconfigured),
+            ", ".join(f"STAFF_PASSWORD_{name.upper()}" for name in unconfigured),
+        )
 
 
 def _log_security_warnings() -> None:
@@ -141,10 +187,13 @@ def _log_security_warnings() -> None:
             "REGISTRAR_API_KEY is the starter-kit demo key. Set a unique key in "
             ".env for production."
         )
-    logger.warning(
-        "Default staff accounts are seeded with demo passwords (override with "
-        "STAFF_PASSWORD_<USERNAME>). Change them before any real deployment."
-    )
+    if settings.DEMO_MODE:
+        logger.warning(
+            "DEMO_MODE is enabled: quick-fill demo credentials are served by "
+            "/auth/demo-accounts and staff accounts may be seeded with the "
+            "starter-kit demo passwords. Set DEMO_MODE=false for a real "
+            "deployment."
+        )
 
 def _cleanup_expired_sessions() -> None:
     with SessionLocal() as db:
@@ -177,7 +226,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_SENSITIVE_PREFIXES = ("/auth/", "/students/", "/clearance/status/", "/reports/")
+# Every route that returns student PII, credentials or an audit trail. Staff
+# queues and admin logs belong here too, otherwise a shared proxy or browser
+# cache can retain records behind an authenticated session.
+_SENSITIVE_PREFIXES = (
+    "/auth/",
+    "/students/",
+    "/clearance/status/",
+    "/reports/",
+    "/offices/",
+    "/admin/",
+)
 
 
 @app.middleware("http")
@@ -191,7 +250,13 @@ async def add_security_headers(request: Request, call_next):
     )
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        # Stylesheets are same-origin only. The templates carry no inline
+        # style attributes, so no unsafe-inline allowance is needed; the few
+        # runtime show/hide helpers assign element.style properties, which CSP
+        # does not restrict.
+        "default-src 'self'; img-src 'self' data: blob:; "
+        "style-src 'self'; "
+        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     )
     if request.url.path.startswith(_SENSITIVE_PREFIXES):
         response.headers["Cache-Control"] = "no-store"
@@ -206,17 +271,54 @@ if static_dir.exists():
 security_basic = HTTPBasic(auto_error=False)
 security_bearer = HTTPBearer(auto_error=False)
 
+_STATIC_VERSION_CACHE: dict[str, tuple[float, int, str]] = {}
+
+
+def static_asset_version(filename: str) -> str:
+    """Short content hash used as the ``?v=`` cache-buster for a static asset.
+
+    Computed from the file itself (cached on mtime + size), so a deploy can
+    never serve new JavaScript under an old cache key and nobody has to bump a
+    version number by hand.
+    """
+    path = static_dir / filename
+    try:
+        stat = path.stat()
+    except OSError:
+        return "missing"
+    cached = _STATIC_VERSION_CACHE.get(filename)
+    if cached and cached[0] == stat.st_mtime and cached[1] == stat.st_size:
+        return cached[2]
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+    _STATIC_VERSION_CACHE[filename] = (stat.st_mtime, stat.st_size, digest)
+    return digest
+
+
+_STATIC_URL_RE = re.compile(r'(src|href)="/static/([^"?]+)(?:\?[^"]*)?"')
+
+
+def render_index_html() -> str:
+    """Serve index.html with every /static/ URL pinned to its content hash."""
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    return _STATIC_URL_RE.sub(
+        lambda m: f'{m.group(1)}="/static/{m.group(2)}?v={static_asset_version(m.group(2))}"',
+        html,
+    )
+
+
 @app.get("/", include_in_schema=False)
 async def serve_index_ui():
     index_file = static_dir / "index.html"
     if index_file.exists():
-        return FileResponse(index_file)
+        # The HTML itself must be revalidated so a new asset hash is picked up.
+        return HTMLResponse(render_index_html(), headers={"Cache-Control": "no-cache"})
     return {"message": "DNSC e-Clearance Hub API is running."}
 
 # ---------------------------------------------------------------------------
 # Auth Helpers
 # ---------------------------------------------------------------------------
 def get_current_staff(
+    request: Request,
     basic_credentials: Optional[HTTPBasicCredentials] = Depends(security_basic),
     bearer_credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
     db: Session = Depends(get_db),
@@ -224,7 +326,9 @@ def get_current_staff(
     """Accept either a server-issued bearer session or HTTP Basic auth.
 
     The browser UI uses bearer sessions so it never stores the staff password;
-    scripts and curl continue to work with Basic auth.
+    scripts and curl continue to work with Basic auth. HTTP Basic is a
+    password-guessing surface exactly like ``POST /auth/login``, so it shares
+    that endpoint's per-username lockout and adds a per-IP failure limiter.
     """
     if bearer_credentials is not None:
         user = get_session_staff(db, bearer_credentials.credentials)
@@ -237,17 +341,22 @@ def get_current_staff(
         return user
 
     if basic_credentials is not None:
-        user = db.scalar(
-            select(StaffUser).where(StaffUser.username == basic_credentials.username)
-        )
+        username = basic_credentials.username
+        login_lockout.check(username)
+        user = db.scalar(select(StaffUser).where(StaffUser.username == username))
         if not user or not verify_password(
             basic_credentials.password, user.password_hash
         ):
+            login_lockout.record_failure(username)
+            # Only failures consume this quota, so legitimate Basic traffic is
+            # never throttled no matter how often a client polls.
+            auth_failure_limiter.check(f"basic-fail:{client_ip(request)}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid authentication credentials",
                 headers={"WWW-Authenticate": "Basic"},
             )
+        login_lockout.record_success(username)
         return user
 
     raise HTTPException(
@@ -268,14 +377,14 @@ def get_demo_accounts():
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Demo accounts endpoint is disabled.",
         )
-    return {
-        "accounts": {
-            "registrar_admin": os.getenv("STAFF_PASSWORD_REGISTRAR_ADMIN", "RegAdmin!2025"),
-            "library_staff": os.getenv("STAFF_PASSWORD_LIBRARY_STAFF", "LibPass!2025"),
-            "accounting_staff": os.getenv("STAFF_PASSWORD_ACCOUNTING_STAFF", "AccPass!2025"),
-            "osa_officer": os.getenv("STAFF_PASSWORD_OSA_OFFICER", "OsaPass!2025"),
-        }
+    # Only advertise the roles that still use the built-in demo password. An
+    # operator override must never be echoed by this public endpoint.
+    accounts = {
+        username: demo_password
+        for username, _office, demo_password, _is_admin in _STAFF_SEED_ROLES
+        if _seed_password_override(username) is None
     }
+    return {"accounts": accounts}
 
 
 @app.post("/auth/login")
@@ -290,9 +399,11 @@ def login(payload: LoginPayload, request: Request, db: Session = Depends(get_db)
             detail="Invalid authentication credentials",
         )
     login_lockout.record_success(payload.username)
-    session = create_session(db, user.username)
+    # The row stores only the token digest; this response is the one and only
+    # time the client receives the plaintext bearer token.
+    session_token, session = create_session(db, user.username)
     return {
-        "token": session.token,
+        "token": session_token,
         "token_type": "bearer",
         "expires_at": as_utc(session.expires_at).isoformat(),
         "username": user.username,
@@ -311,16 +422,41 @@ def logout(
     return {"status": "signed_out"}
 
 
+def _student_not_found() -> HTTPException:
+    """The single answer for "cannot show you this record".
+
+    It covers both an unknown Student ID and a failed identity challenge, so
+    the response can never be used to confirm that a guessed ID exists. The
+    body is fixed, never echoes the submitted ID, and reads the same to a
+    student who mistyped either the ID or the factor.
+    """
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=(
+            "Student record not found. Check the Student ID and the registered "
+            "institutional email or surname."
+        ),
+    )
+
+
 def _require_identity_challenge(student: Student, auth_factor: Optional[str]) -> None:
-    """401 unless the caller also knows the student's email or surname."""
+    """Hide the record unless the caller also knows the email or surname."""
     if not identity_challenge_matches(student, auth_factor):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=(
-                "Identity verification challenge failed. Provide the student's "
-                "registered institutional email or surname."
-            ),
-        )
+        raise _student_not_found()
+
+
+IDENTITY_FACTOR_HEADER = "X-Identity-Factor"
+
+
+def identity_factor(request: Request) -> Optional[str]:
+    """Read the knowledge factor from a request header, never a query string.
+
+    A query string is logged by every proxy, kept in browser history and sent
+    onward in ``Referer``; the factor is a private credential, so it travels in
+    ``X-Identity-Factor`` instead.
+    """
+    value = request.headers.get(IDENTITY_FACTOR_HEADER)
+    return value if value else None
 
 
 def _academic_period(today: date) -> tuple[str, str]:
@@ -386,6 +522,30 @@ def _fetch_student_with_records(db: Session, student_id: str) -> Student | None:
     )
     return db.scalar(stmt)
 
+
+def _records_by_office(records: list[ClearanceRecord]) -> dict[str, ClearanceRecord]:
+    """Index clearance records by office name (Enum or plain string safe)."""
+    return {
+        (record.office.value if hasattr(record.office, "value") else str(record.office)): record
+        for record in records
+    }
+
+
+def _is_fully_cleared(records: list[ClearanceRecord]) -> bool:
+    """True only when every DNSC office holds an explicit CLEARED record.
+
+    A partial record set must never be treated as cleared: offices with no
+    record yet are still pending, and a clearance slip may only be minted from
+    a complete four-office snapshot. Both inquiry endpoints share this gate so
+    they cannot drift apart again.
+    """
+    by_office = _records_by_office(records)
+    return all(
+        (record := by_office.get(office.value)) is not None
+        and record.status == ClearanceStatus.CLEARED
+        for office in OfficeType
+    )
+
 # ---------------------------------------------------------------------------
 # Core Endpoints
 # ---------------------------------------------------------------------------
@@ -402,7 +562,7 @@ def health_check(db: Session = Depends(get_db)):
 async def get_clearance_status(
     student_id: str,
     request: Request,
-    auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname for 2FA identity challenge"),
+    auth_factor: Optional[str] = Depends(identity_factor),
     db: Session = Depends(get_db),
 ):
     inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
@@ -410,7 +570,7 @@ async def get_clearance_status(
         select(Student).where(Student.student_id == student_id)
     )
     if not student:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student record not found")
+        raise _student_not_found()
 
     # Knowledge-Based Identity Challenge: a Student ID alone is not enough to
     # disclose a clearance record. The caller must also present the student's
@@ -421,9 +581,7 @@ async def get_clearance_status(
         select(ClearanceRecord).where(ClearanceRecord.student_id == student.student_id)
     ).all()
 
-    records_by_office = {
-        (r.office.value if hasattr(r.office, "value") else str(r.office)): r for r in records
-    }
+    records_by_office = _records_by_office(records)
 
     academic_year, semester = _academic_period(date.today())
 
@@ -437,7 +595,9 @@ async def get_clearance_status(
         import datetime as _dt
         deadline_str = (date.today() + _dt.timedelta(days=14)).isoformat()
 
-    is_overall_cleared = len(records) > 0 and all(c.status == ClearanceStatus.CLEARED for c in records)
+    # A slip is only issued from a complete snapshot: all four offices must be
+    # present and CLEARED. Partial record sets stay PENDING_HOLDS.
+    is_overall_cleared = _is_fully_cleared(records)
     clearance_token = None
     display_name = getattr(student, "full_name", None) or getattr(student, "name", None) or student.student_id
     prog_display = getattr(student, "program_code", None) or getattr(student, "program_name", "N/A")
@@ -448,7 +608,7 @@ async def get_clearance_status(
             (
                 c.office.value if hasattr(c.office, "value") else str(c.office),
                 c.status.value if hasattr(c.status, "value") else str(c.status),
-                c.updated_at.isoformat() if c.updated_at else "",
+                fingerprint_timestamp(c.updated_at),
             )
             for c in records
         ]
@@ -534,13 +694,13 @@ async def get_clearance_status(
 async def get_student_clearance(
     student_id: str,
     request: Request,
-    auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname"),
+    auth_factor: Optional[str] = Depends(identity_factor),
     db: Session = Depends(get_db),
 ):
     inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
     student = await run_in_threadpool(_fetch_student_with_records, db, student_id)
     if not student:
-        raise HTTPException(status_code=404, detail=f"Student ID '{student_id}' not found.")
+        raise _student_not_found()
 
     _require_identity_challenge(student, auth_factor)
 
@@ -559,7 +719,13 @@ async def get_student_clearance(
                 "cleared_by": rec.updated_by if rec.status == ClearanceStatus.CLEARED else None,
                 "cleared_at": rec.updated_at.isoformat() if rec.updated_at else None,
             })
-            fingerprint_tuples.append((rec.office.value, rec.status.value, rec.updated_at.isoformat()))
+            fingerprint_tuples.append(
+                (
+                    rec.office.value,
+                    rec.status.value,
+                    fingerprint_timestamp(rec.updated_at),
+                )
+            )
         else:
             office_views.append({
                 "office": off.value,
@@ -570,10 +736,7 @@ async def get_student_clearance(
                 "cleared_at": None,
             })
 
-    is_fully_cleared = (
-        len(office_views) == len(OfficeType)
-        and all(v["status"] == "CLEARED" for v in office_views)
-    )
+    is_fully_cleared = _is_fully_cleared(student.clearance_records)
 
     slip_token = None
     if is_fully_cleared:
@@ -620,13 +783,13 @@ async def get_student_clearance(
 def get_student_hold_summary(
     student_id: str,
     request: Request,
-    auth_factor: Optional[str] = Query(None, description="Registered DNSC institutional email or student surname"),
+    auth_factor: Optional[str] = Depends(identity_factor),
     db: Session = Depends(get_db),
 ):
     inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
     student = db.scalar(select(Student).where(Student.student_id == student_id))
     if not student:
-        raise HTTPException(status_code=404, detail=f"Student {student_id} not found")
+        raise _student_not_found()
     _require_identity_challenge(student, auth_factor)
     records = db.scalars(select(ClearanceRecord).where(ClearanceRecord.student_id == student_id)).all()
     pending_count = sum(1 for r in records if r.status != ClearanceStatus.CLEARED)
@@ -798,18 +961,23 @@ def staff_sign_off(
 @app.post("/verify-slip")
 def verify_clearance_slip(
     payload: VerifySlipPayload,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    # Public, unauthenticated and therefore guessable: throttle per client IP
+    # and answer with one generic message instead of echoing crypto internals.
+    inquiry_rate_limiter.check(f"verify_slip:{client_ip(request)}")
+
     actual_token = payload.token
     if not actual_token:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Token is required")
 
     try:
         claims = decode_clearance_slip_token(actual_token)
-    except Exception as exc:
+    except SecurityError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cryptographic Verification Failed: {str(exc)}"
+            detail="Invalid or expired clearance slip token.",
         )
 
     student_id = claims.get("sub")
@@ -828,7 +996,10 @@ def verify_clearance_slip(
         )
 
     live_fp = compute_state_fingerprint(
-        [(r.office.value, r.status.value, r.updated_at.isoformat()) for r in records]
+        [
+            (r.office.value, r.status.value, fingerprint_timestamp(r.updated_at))
+            for r in records
+        ]
     )
     if live_fp != claims.get("fp"):
         raise HTTPException(
@@ -911,9 +1082,11 @@ async def trigger_import_pipeline(
             raw_students = await fetch_all_registrar_students()
             reg_stats = await run_in_threadpool(process_registrar_records, db, raw_students)
         except Exception as exc:
-            # An upstream outage must not abort the drop-folder scan; report it
-            # in the response instead of failing the whole request.
-            reg_error = str(exc)
+            # An upstream outage must not abort the drop-folder scan. The full
+            # detail (which can embed the Registrar URL) is logged server-side;
+            # the response carries only a short, non-revealing summary.
+            logger.warning("Registrar sync failed during admin import: %s", exc)
+            reg_error = "Registrar sync failed; see server logs."
             reg_stats = {"error": reg_error}
     else:
         reg_stats = {"skipped": True}
@@ -994,10 +1167,45 @@ def _require_report_access(staff: StaffUser) -> None:
         )
 
 
+_REPORT_FIELDS = [
+    "student_id",
+    "masked_id",
+    "name",
+    "program",
+    "year_level",
+    "status",
+    "fully_cleared",
+]
+
+
+def _csv_summary_response(records: list[dict], fallback_from: Optional[str] = None) -> Response:
+    """CSV export shared by /reports/* and the PDF failure fallback."""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=_REPORT_FIELDS)
+    writer.writeheader()
+    for row in records:
+        writer.writerow({field: _csv_safe(row[field]) for field in _REPORT_FIELDS})
+    headers = {
+        "Content-Disposition": (
+            f"attachment; filename=dnsc_clearance_summary_{date.today().isoformat()}.csv"
+        )
+    }
+    if fallback_from:
+        # Tell the client the requested format could not be produced so the UI
+        # can explain why a CSV download arrived instead of a PDF.
+        headers["X-Report-Fallback"] = "csv"
+        headers["X-Report-Requested-Format"] = fallback_from
+    return Response(
+        content="\ufeff" + out.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers=headers,
+    )
+
+
 @app.get("/reports/clearance-summary")
 @app.get("/reports/registrar")
 def export_reports(
-    format: str = Query("json", pattern="^(json|csv|xml)$"),
+    format: str = Query("json", pattern="^(json|csv|xml|pdf)$"),
     staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ):
@@ -1019,13 +1227,38 @@ def export_reports(
             "fully_cleared": is_cleared,
         })
     if format == "csv":
-        out = io.StringIO()
-        fieldnames = ["student_id", "masked_id", "name", "program", "year_level", "status", "fully_cleared"]
-        w = csv.DictWriter(out, fieldnames=fieldnames)
-        w.writeheader()
-        for r in records:
-            w.writerow({k: _csv_safe(r[k]) for k in fieldnames})
-        return Response(content="\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=dnsc_clearance_summary_2026.csv"})
+        return _csv_summary_response(records)
+    if format == "pdf":
+        generated_at = datetime.now(timezone.utc)
+        academic_year, semester = _academic_period(date.today())
+        try:
+            pdf_bytes = build_clearance_pdf(
+                records,
+                generated_at=generated_at,
+                academic_year=academic_year,
+                semester=semester,
+            )
+        except Exception:
+            # A PDF failure (missing/broken ReportLab, bad glyph, disk/OOM
+            # pressure) must never cost the registrar the report itself.
+            logger.exception(
+                "PDF report export failed; falling back to CSV export for %s",
+                staff.username,
+            )
+            return _csv_summary_response(records, fallback_from="pdf")
+        if not pdf_bytes.startswith(b"%PDF-"):
+            logger.error("PDF report builder returned a non-PDF payload; using CSV fallback")
+            return _csv_summary_response(records, fallback_from="pdf")
+        filename = f"dnsc_clearance_summary_{generated_at.date().isoformat()}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Length": str(len(pdf_bytes)),
+                "X-Report-Rows": str(min(len(records), PDF_MAX_ROWS)),
+            },
+        )
     if format == "xml":
         root = StdET.Element("ClearanceReport")
         for r in records:

@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import logging
+import random
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -14,6 +15,7 @@ import defusedxml.ElementTree as ET
 import httpx
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import settings
@@ -25,6 +27,8 @@ from core.models import (
     ClearanceStatus,
 )
 from core.schemas import (
+    REGISTRAR_ENROLLED_STATUS,
+    REGISTRAR_LOA_STATUS,
     RegistrarStudentItem,
     LibraryBorrowerItem,
     AccountingCSVRow,
@@ -42,6 +46,43 @@ def log_rejection(db: Session, source: str, raw_payload: str, reason: str) -> No
             reason=reason[:255],
         )
     )
+
+
+def _validation_reason(exc: Exception) -> str:
+    """Describe a validation failure without echoing the offending record.
+
+    ``str(ValidationError)`` embeds the whole input payload, which would copy
+    student names, card numbers and fines into the rejection log that admins
+    read and that is exported with reports. Only the field path and the
+    message are kept; the payload itself already has its own column.
+    """
+    if isinstance(exc, ValidationError):
+        parts: list[str] = []
+        for err in exc.errors()[:3]:
+            loc = ".".join(str(part) for part in err.get("loc", ()))
+            msg = str(err.get("msg", "invalid value"))
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        return "; ".join(parts) or "invalid record"
+    # ValueError/TypeError from our own validators: the message is authored by
+    # this codebase (e.g. "Unrecognised registrar enrolment status: 'X'").
+    return str(exc)
+
+
+def _integrity_reason(exc: IntegrityError) -> str:
+    """Name the violated constraint instead of leaking the offending values.
+
+    psycopg2/aiosqlite render the failed row into ``str(exc.orig)`` (for
+    PostgreSQL: ``DETAIL: Key (student_id)=(2021-0001) already exists``).
+    Constraint name plus SQLSTATE is enough to debug and carries no data.
+    """
+    orig = getattr(exc, "orig", None)
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    sqlstate = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    if constraint:
+        return f"Database integrity error: constraint {constraint} violated"
+    if sqlstate:
+        return f"Database integrity error: SQLSTATE {sqlstate}"
+    return "Database integrity error"
 
 
 def upsert_clearance(
@@ -75,8 +116,23 @@ def upsert_clearance(
 
 
 MAX_REGISTRAR_PAGES = 1000
+# A drop file is parsed into memory, so an oversized or hostile drop must be
+# refused before it can exhaust the worker. 16 MiB is far above any real
+# Library XML or Accounting CSV export.
+MAX_DROP_FILE_BYTES = 16 * 1024 * 1024
 REGISTRAR_RETRY_COUNT = 3
 MAX_RETRY_AFTER_SECONDS = 60
+# Transient upstream conditions: throttling plus every flavour of 5xx.
+# A 4xx such as 401/404 means our key or path is wrong and retrying only
+# hammers the Registrar, so those raise immediately.
+REGISTRAR_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+REGISTRAR_BACKOFF_BASE_SECONDS = 0.5
+
+
+def _registrar_backoff_delay(attempt: int) -> float:
+    """Exponential backoff with jitter, capped like ``Retry-After``."""
+    base = REGISTRAR_BACKOFF_BASE_SECONDS * (2 ** attempt)
+    return min(base + random.uniform(0.0, base / 2), float(MAX_RETRY_AFTER_SECONDS))
 
 
 def _registrar_list_url() -> str:
@@ -122,17 +178,49 @@ async def fetch_all_registrar_students() -> list[dict[str, Any]]:
             url = f"{base_url}?page={page}&size={size}"
             data_page: dict[str, Any] | None = None
 
-            for _attempt in range(REGISTRAR_RETRY_COUNT):
-                resp = await client.get(url, headers={"X-API-Key": settings.REGISTRAR_API_KEY})
-                if resp.status_code == 503:
-                    retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
-                    logger.warning(
-                        "Registrar 503 received for page %d. Sleeping %ds (R5)",
-                        page,
-                        retry_after,
+            last_error = "no response"
+
+            for attempt in range(REGISTRAR_RETRY_COUNT):
+                is_last_attempt = attempt == REGISTRAR_RETRY_COUNT - 1
+                try:
+                    resp = await client.get(
+                        url, headers={"X-API-Key": settings.REGISTRAR_API_KEY}
                     )
-                    await asyncio.sleep(retry_after)
+                except httpx.TransportError as exc:
+                    # Timeouts, DNS failures, connection resets: all transient.
+                    last_error = f"{type(exc).__name__}: {exc}"
+                    if is_last_attempt:
+                        break
+                    delay = _registrar_backoff_delay(attempt)
+                    logger.warning(
+                        "Registrar transport error on page %d (%s); retrying in %.1fs",
+                        page,
+                        last_error,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
                     continue
+
+                if resp.status_code in REGISTRAR_RETRYABLE_STATUS:
+                    last_error = f"HTTP {resp.status_code}"
+                    if is_last_attempt:
+                        break
+                    retry_after = resp.headers.get("Retry-After")
+                    delay = (
+                        float(_parse_retry_after(retry_after))
+                        if retry_after
+                        else _registrar_backoff_delay(attempt)
+                    )
+                    logger.warning(
+                        "Registrar returned %d on page %d; retrying in %.1fs (R5)",
+                        resp.status_code,
+                        page,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+
+                # Non-retryable (bad key, wrong path, malformed request).
                 resp.raise_for_status()
                 data_page = resp.json()
                 break
@@ -142,7 +230,7 @@ async def fetch_all_registrar_students() -> list[dict[str, Any]]:
                 # upstream must surface as an error to the caller.
                 raise RuntimeError(
                     f"Registrar API unavailable after {REGISTRAR_RETRY_COUNT} "
-                    f"attempts (page {page})."
+                    f"attempts (page {page}): {last_error}."
                 )
 
             if "data" not in data_page:
@@ -166,61 +254,109 @@ async def fetch_all_registrar_students() -> list[dict[str, Any]]:
     return all_students
 
 
+def _apply_registrar_record(db: Session, item: dict[str, Any]) -> None:
+    """Validate and write one Registrar record.
+
+    Raises ``ValueError``/``ValidationError`` for data-quality traps and lets
+    database errors propagate, so the caller can isolate this record.
+    """
+    validated = RegistrarStudentItem.model_validate(item)
+
+    stmt = select(Student).where(Student.student_id == validated.student_id)
+    student = db.scalar(stmt)
+    # ``status`` is already upper-cased and whitelisted by the schema.
+    status = validated.status
+    is_enrolled = status == REGISTRAR_ENROLLED_STATUS
+
+    if not student:
+        student = Student(
+            student_id=validated.student_id,
+            full_name=validated.full_name,
+            program_code=validated.program_code,
+            program_name=validated.program_name,
+            year_level=validated.year_level,
+            email=validated.email,
+            academic_status=status,
+            is_enrolled=is_enrolled,
+        )
+        db.add(student)
+        db.flush()
+        for off in (OfficeType.LIBRARY, OfficeType.ACCOUNTING, OfficeType.OSA):
+            upsert_clearance(db, student.student_id, off, ClearanceStatus.PENDING, "Pending office action")
+    else:
+        student.full_name = validated.full_name
+        student.program_code = validated.program_code
+        student.program_name = validated.program_name
+        student.year_level = validated.year_level
+        student.email = validated.email
+        student.academic_status = status
+        student.is_enrolled = is_enrolled
+
+    if status == REGISTRAR_LOA_STATUS:
+        upsert_clearance(
+            db,
+            student.student_id,
+            OfficeType.REGISTRAR,
+            ClearanceStatus.HOLD,
+            "Student on Leave of Absence (LOA) - Academic clearance withheld",
+        )
+    elif status == REGISTRAR_ENROLLED_STATUS:
+        upsert_clearance(
+            db,
+            student.student_id,
+            OfficeType.REGISTRAR,
+            ClearanceStatus.CLEARED,
+            "Cleared by Registrar",
+        )
+    else:
+        # Known but non-enrolled (dropped, graduated, transferred, ...).
+        # Withhold the Registrar requirement and say exactly why, instead of
+        # clearing a student the Registrar no longer reports as enrolled.
+        upsert_clearance(
+            db,
+            student.student_id,
+            OfficeType.REGISTRAR,
+            ClearanceStatus.HOLD,
+            f"Registrar status {status}: student not currently enrolled - "
+            "academic clearance withheld",
+        )
+
+
 def process_registrar_records(db: Session, raw_records: list[dict[str, Any]]) -> dict[str, int]:
+    """Ingest a Registrar batch, isolating each record in its own SAVEPOINT.
+
+    One trap, duplicate key or constraint violation must not discard the rest
+    of the batch: the failing record is rolled back to its savepoint, logged in
+    the rejection table, and the remaining records are still committed.
+    """
     stats = {"processed": 0, "rejected": 0}
 
     for item in raw_records:
         try:
-            validated = RegistrarStudentItem.model_validate(item)
+            with db.begin_nested():
+                _apply_registrar_record(db, item)
         except (ValidationError, ValueError) as exc:
-            log_rejection(db, "REGISTRAR_API", json.dumps(item, default=str), f"Validation failed: {str(exc)}")
+            logger.warning(
+                "Registrar record rejected: %s", _validation_reason(exc), exc_info=True
+            )
+            log_rejection(
+                db,
+                "REGISTRAR_API",
+                json.dumps(item, default=str),
+                f"Validation failed: {_validation_reason(exc)}",
+            )
             stats["rejected"] += 1
             continue
-
-        stmt = select(Student).where(Student.student_id == validated.student_id)
-        student = db.scalar(stmt)
-        is_enrolled = validated.status.upper() == "ENROLLED"
-
-        if not student:
-            student = Student(
-                student_id=validated.student_id,
-                full_name=validated.full_name,
-                program_code=validated.program_code,
-                program_name=validated.program_name,
-                year_level=validated.year_level,
-                email=validated.email,
-                academic_status=validated.status.upper(),
-                is_enrolled=is_enrolled,
-            )
-            db.add(student)
-            db.flush()
-            for off in (OfficeType.LIBRARY, OfficeType.ACCOUNTING, OfficeType.OSA):
-                upsert_clearance(db, student.student_id, off, ClearanceStatus.PENDING, "Pending office action")
-        else:
-            student.full_name = validated.full_name
-            student.program_code = validated.program_code
-            student.program_name = validated.program_name
-            student.year_level = validated.year_level
-            student.email = validated.email
-            student.academic_status = validated.status.upper()
-            student.is_enrolled = is_enrolled
-
-        if validated.status.upper() == "LOA":
-            upsert_clearance(
+        except IntegrityError as exc:
+            logger.warning("Registrar record hit a constraint", exc_info=True)
+            log_rejection(
                 db,
-                student.student_id,
-                OfficeType.REGISTRAR,
-                ClearanceStatus.HOLD,
-                "Student on Leave of Absence (LOA) - Academic clearance withheld",
+                "REGISTRAR_API",
+                json.dumps(item, default=str),
+                _integrity_reason(exc),
             )
-        else:
-            upsert_clearance(
-                db,
-                student.student_id,
-                OfficeType.REGISTRAR,
-                ClearanceStatus.CLEARED,
-                "Cleared by Registrar",
-            )
+            stats["rejected"] += 1
+            continue
 
         stats["processed"] += 1
 
@@ -235,7 +371,10 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
     try:
         root = ET.fromstring(raw_bytes.decode("utf-8"))
     except Exception as exc:
-        log_rejection(db, "LIBRARY_XML", xml_path.name, f"Malformed XML syntax: {exc}")
+        # The parser message can quote fragments of the file; keep the detail
+        # in the server log and store a bare reason for admins.
+        logger.warning("Malformed XML in %s", xml_path.name, exc_info=True)
+        log_rejection(db, "LIBRARY_XML", xml_path.name, "Malformed XML syntax")
         db.commit()
         raise SecurityError(f"Malformed XML in {xml_path.name}") from exc
 
@@ -264,7 +403,7 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
         try:
             validated = LibraryBorrowerItem.model_validate(raw_dict)
         except (ValidationError, ValueError) as exc:
-            err_msg = exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+            err_msg = _validation_reason(exc)
             log_rejection(
                 db,
                 "LIBRARY_XML",
@@ -309,7 +448,7 @@ def ingest_accounting_csv(db: Session, csv_path: Path, manifest_path: Path) -> d
         try:
             validated = AccountingCSVRow.model_validate(row)
         except (ValidationError, ValueError) as exc:
-            err_msg = exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+            err_msg = _validation_reason(exc)
             log_rejection(db, "ACCOUNTING_CSV", json.dumps(row, default=str), f"Trap caught: {err_msg}")
             stats["rejected"] += 1
             continue
@@ -358,6 +497,28 @@ def scan_drop_folder(db: Session) -> dict[str, dict[str, int]]:
 
     for file_path in sorted(drop_dir.iterdir()):
         if file_path.is_dir() or file_path.name.endswith(".manifest.json"):
+            continue
+
+        try:
+            drop_size = file_path.stat().st_size
+        except OSError as exc:
+            logger.warning("Cannot stat drop file %s: %s", file_path.name, exc)
+            continue
+
+        if drop_size > MAX_DROP_FILE_BYTES:
+            log_rejection(
+                db,
+                "DROP_FOLDER_SEC",
+                file_path.name,
+                f"Drop file is {drop_size} bytes, above the "
+                f"{MAX_DROP_FILE_BYTES} byte limit; it was not processed",
+            )
+            db.commit()
+            dest_file = quarantine_dir / file_path.name
+            if dest_file.exists():
+                dest_file.unlink()
+            file_path.replace(dest_file)
+            results[file_path.name] = {"processed": 0, "rejected": 1}
             continue
 
         manifest_path = drop_dir / f"{file_path.name}.manifest.json"
