@@ -114,7 +114,10 @@ def test_migrations_reproduce_the_models_on_postgres():
     finally:
         admin.dispose()
 
-    url = str(base_url.set(database=scratch))
+    # str(URL) masks the password as "***", which is right for logs and fatal for
+    # a subprocess that has to authenticate. Render it explicitly.
+    url = base_url.set(database=scratch).render_as_string(hide_password=False)
+    assert "***" not in url
     try:
         upgrade = run_alembic(url, "upgrade", "head")
         assert upgrade.returncode == 0, upgrade.stderr
