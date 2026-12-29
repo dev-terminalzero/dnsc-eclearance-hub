@@ -1,8 +1,8 @@
 fastapi==0.170.1
-uvicorn==0.32.1
-sqlalchemy==2.0.36
-pydantic==2.10.2
-bcrypt==4.2.1
+uvicorn==0.58.0
+sqlalchemy==2.1.10
+pydantic==2.14.4
+bcrypt==5.1.0
 PyJWT==2.15.1
 defusedxml==0.7.1
 httpx==0.29.0
@@ -16,4 +16,4 @@ alembic==1.20.1
 # PostgreSQL driver (production DATABASE_URL / CI Postgres job). Prebuilt wheels
 # cover Linux (glibc), macOS and Windows; on Alpine install libpq-dev and build
 # psycopg2 from source instead of the -binary variant.
-psycopg2-binary==2.9.10
+psycopg2-binary==2.9.13
