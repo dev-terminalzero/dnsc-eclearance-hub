@@ -68,6 +68,10 @@ class Settings:
         "yes",
         "on",
     )
+    # Level for the application's own loggers (see core/logging_config.py).
+    # uvicorn only configures its own loggers, so without this the app's
+    # informational lines - including the demo OTP codes - are dropped.
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"
     OTP_TTL_MINUTES: int = int(os.getenv("OTP_TTL_MINUTES", "5"))
     OTP_MAX_ATTEMPTS: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
 

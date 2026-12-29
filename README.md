@@ -39,12 +39,19 @@ Copy `.env.example` to `.env`. `core/config.py` loads it automatically on startu
 | NAGER_DATE_BASE_URL | Nager.Date API endpoint for Philippine public holidays |
 | CORS_ALLOW_ORIGINS | Comma-separated browser origins allowed to call the API with credentials |
 | STAFF_PASSWORD_\<USERNAME\> | Password for a seeded staff role (`OSA_OFFICER`, `LIBRARY_STAFF`, `ACCOUNTING_STAFF`, `REGISTRAR_ADMIN`). Required for each role when `DEMO_MODE=false`; roles without one are not created and a startup error names the missing variables |
+| LOG_LEVEL | Level for the application's own loggers (default `INFO`). uvicorn configures only its own loggers, so the app installs a stderr handler itself; `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 
 > **Security Note:** Never commit your live `.env` file to source control.
 > The starter-kit HMAC/Registrar keys and staff passwords are public demo
 > values. With `DEMO_MODE=false` the Hub refuses to seed any account whose
 > `STAFF_PASSWORD_<USERNAME>` is unset, so a real deployment cannot boot with
 > the published demo passwords; set the four passwords before the first start.
+>
+> **Demo OTP codes are printed to the server console.** With `DEMO_MODE=true` and no
+> `SMTP_HOST`, `/students/request-otp` writes the six-digit code to stderr as
+> `INFO: security.otp - [DEMO_MODE OTP] Student <id>: code=<code>`. If you see the
+> code nowhere, check that you are looking at the uvicorn process's own output and
+> that `LOG_LEVEL` is `INFO` or lower.
 
 ### Public student inquiry
 
