@@ -141,12 +141,15 @@ def test_alembic_accepts_urls_with_percent_escapes(tmp_path):
     first command the container runs. A percent in a SQLite path exercises the
     same code path without needing a server.
     """
-    url = f"sqlite:///{tmp_path / 'pct%2Fencoded.db'}"
+    # "%%zz" is not a valid percent-escape, so both SQLAlchemy 2.0 (literal path)
+    # and 2.1 (which decodes escapes in the URL path) keep it verbatim - and
+    # configparser still chokes on the bare '%', which is the bug being pinned.
+    url = f"sqlite:///{tmp_path / 'pct%zzencoded.db'}"
 
     upgrade = run_alembic(url, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stderr
     assert "invalid interpolation syntax" not in upgrade.stderr
-    assert (tmp_path / "pct%2Fencoded.db").exists()
+    assert (tmp_path / "pct%zzencoded.db").exists()
 
     check = run_alembic(url, "check")
     assert check.returncode == 0, check.stdout + check.stderr
