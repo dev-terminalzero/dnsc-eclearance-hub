@@ -158,6 +158,7 @@ python -m pytest -v
 ```
 - The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_importers`, `test_operations`, `test_reports_pdf`.
 - Lint and syntax checks: `ruff check .` (config in `pyproject.toml`).
+- Dependency review: `pip-audit -r requirements.txt` runs as its own CI job and blocks the build; Dependabot keeps the pins current (grouped minor/patch PRs, weekly). One advisory is ignored with a reason: `CVE-2026-137940` in Pillow has no fixed release yet and needs `ImageMath` arithmetic on a crafted TIFF, which this app never does — Pillow is only a reportlab dependency and the PDF path is text-only.
 - Run the same tests against PostgreSQL instead of in-memory SQLite:
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql+psycopg2://dnsc:dnsc@localhost:5432/dnsc_test"
@@ -172,7 +173,7 @@ python -m pytest -v
 ---
 
 ## 8. Database Migrations, Frontend Layout & Deployment
-- **Alembic migrations:** Run `alembic upgrade head` before starting against a new or existing database.
+- **Alembic migrations:** Run `alembic upgrade head` before starting against a new or existing database. The migrations are tested, not just shipped: `tests/test_migrations.py` runs the real Alembic CLI against a throwaway database, compares the migrated schema with the ORM metadata (the `alembic check` comparison), and asserts `downgrade base` really reverses it — on SQLite and, in the PostgreSQL CI job, on `postgres:16` as well. A `DATABASE_URL` containing `%` (an encoded password or socket path) is handled explicitly, because `configparser` would otherwise abort the upgrade the container runs on boot.
 - **Demo quick-fill toggle:** Set `DEMO_MODE=false` in `.env` to hide the one-click demo credential selector on the staff login modal (exposed via `GET /health`) and to stop seeding the published demo staff passwords. Set the four `STAFF_PASSWORD_<USERNAME>` values before the first start.
 - **Frontend assets:** Zero-build static client split into `static/index.html`, `static/styles.css`, and `static/app.js`. Both optional libraries (`jsQR` for scanning, `qrcode` for generating slips) are injected on demand, so first paint ships neither, and the client never patches `window.fetch`.
 - **Staff sessions:** bearer tokens are stored only as SHA-256 digests; the plaintext token is returned once, by `POST /auth/login`. Upgrading from a build that stored plaintext tokens invalidates existing staff sessions, so staff sign in again once. Expired session rows are purged on startup.

@@ -12,7 +12,12 @@ from core.database import Base
 import core.models  # noqa: F401 - register all ORM models on Base.metadata
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# configparser treats "%" as interpolation syntax, so a perfectly valid URL with
+# a percent-encoded password or Unix-socket path (postgresql://u:p%40ss@/db?host=%2Ftmp)
+# would raise "invalid interpolation syntax" here and the container would fail to
+# boot. Doubling the sign lets configparser hand the original URL back to
+# SQLAlchemy unchanged.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
