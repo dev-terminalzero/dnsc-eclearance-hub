@@ -76,8 +76,8 @@ jobs:
         # ImageMath.divides/modulos with a -1 operand against a crafted TIFF;
         # the Hub calls neither ImageMath nor any Pillow parser (Pillow arrives
         # only as a reportlab dependency and the PDF path here is text-only).
-        # Remove the ignore as soon as an advisory fix ships - Dependabot opens
-        # the PR for it.
+        # Remove the ignore as soon as an advisory fix ships, by updating the
+        # pin by hand in a reviewed commit.
         run: >-
           pip-audit -r requirements.txt
           --ignore-vuln CVE-2026-137940
