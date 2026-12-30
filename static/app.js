@@ -321,7 +321,7 @@ function setShown(el, display) {
           `;
         }
         const tamperSec = document.getElementById("tamperSection");
-        if (tamperSec) tamperSec.removeAttribute("open");
+        if (tamperSec) setShown(tamperSec, "none");
 
         // 4. Reset Tab 4 (tab-admin: Ingestion & Quarantine Audit Logs)
         ["statRegistrar", "statLibrary", "statAccounting", "statHolds"].forEach((id) => {
@@ -344,6 +344,7 @@ function setShown(el, display) {
         if (quickFill) quickFill.value = "";
 
         // 6. Reset In-Memory Cryptographic & Session Cache
+        sessionStorage.removeItem("dnsc_otp_token");
         lastGeneratedToken = "";
         lastVerifiedStudentId = "";
         if (queuePollInterval) {
@@ -746,9 +747,12 @@ function setShown(el, display) {
         resetClearanceProgress();
 
         try {
+          const headers = { "X-Identity-Factor": authFactor };
+          const otpToken = sessionStorage.getItem("dnsc_otp_token");
+          if (otpToken) headers["X-OTP-Token"] = otpToken;
           const res = await fetch(
             `/clearance/status/${encodeURIComponent(studentId)}`,
-            { headers: { "X-Identity-Factor": authFactor } },
+            { headers },
           );
           if (!res.ok) {
             const err = await res.json();
@@ -930,7 +934,7 @@ function setShown(el, display) {
         try {
           const offices = ["REGISTRAR", "LIBRARY", "ACCOUNTING", "OSA"];
           for (const off of offices) {
-            await fetch(`/offices/${off}/sign-off`, {
+            const res = await fetchWithSessionCheck(`/offices/${off}/sign-off`, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -942,6 +946,16 @@ function setShown(el, display) {
                 remarks: "Administrative clearance sign-off",
               }),
             });
+            if (!res.ok) {
+              let detail = `HTTP ${res.status}`;
+              try {
+                const err = await res.json();
+                detail = err.detail || detail;
+              } catch (_parseErr) {
+                // Keep the status code when the error body is not JSON.
+              }
+              throw new Error(`${off} sign-off failed: ${detail}`);
+            }
           }
           alert(
             `Student ${studentId} cleared across all 4 offices! Reloading clearance certificate...`,
@@ -1004,7 +1018,7 @@ function setShown(el, display) {
         }
 
         try {
-          const res = await fetch(`/offices/${office}/queue`, {
+          const res = await fetchWithSessionCheck(`/offices/${office}/queue`, {
             headers: {
               Authorization:
                 "Bearer " + currentAuth.token,
@@ -1077,7 +1091,7 @@ function setShown(el, display) {
         if (remarks === null) return;
 
         try {
-          const res = await fetch(`/offices/${office}/sign-off`, {
+          const res = await fetchWithSessionCheck(`/offices/${office}/sign-off`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1143,7 +1157,10 @@ function setShown(el, display) {
             <p class="u-mt-05rem"><strong>DB State Fingerprint (SHA-256):</strong> <code class="u-break-all">${escapeHtml(data.state_fingerprint)}</code></p>
           </div>
         `;
-            setShown(tamperSec, "block");
+            // The tamper demo performs an authenticated sign-off; keep it
+            // hidden from public/guest verifiers so it cannot throw on a null
+            // bearer token.
+            setShown(tamperSec, currentAuth ? "block" : "none");
           } else if (res.status === 409) {
             const err = await res.json();
             alertDiv.innerHTML = `<div class="alert alert-danger"><strong>REVOKED / COMPROMISED (409 Conflict)</strong>: ${escapeHtml(err.detail)}</div>`;
@@ -1162,6 +1179,11 @@ function setShown(el, display) {
       }
 
       async function simulateTamperRevocation() {
+        if (!currentAuth) {
+          alert("Staff authentication is required to simulate a hold.");
+          openLoginModal();
+          return;
+        }
         if (!lastVerifiedStudentId) return;
         if (
           !confirm(
@@ -1171,7 +1193,7 @@ function setShown(el, display) {
           return;
 
         try {
-          const res = await fetch(`/offices/LIBRARY/sign-off`, {
+          const res = await fetchWithSessionCheck(`/offices/LIBRARY/sign-off`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1183,6 +1205,16 @@ function setShown(el, display) {
               remarks: "Unreturned Physics Lab Manual (Demo Revocation)",
             }),
           });
+          if (!res.ok) {
+            let detail = `HTTP ${res.status}`;
+            try {
+              const err = await res.json();
+              detail = err.detail || detail;
+            } catch (_parseErr) {
+              // Keep the status code when the error body is not JSON.
+            }
+            throw new Error(detail);
+          }
           alert(
             "Simulated hold added! Now re-verifying the exact same token to demonstrate instant 409 revocation.",
           );
@@ -1200,7 +1232,7 @@ function setShown(el, display) {
         }
 
         try {
-          const res = await fetch("/admin/trigger-import", {
+          const res = await fetchWithSessionCheck("/admin/trigger-import", {
             method: "POST",
             headers: {
               Authorization:
@@ -1256,6 +1288,13 @@ function setShown(el, display) {
 
       async function processQRImageFile(file) {
         try {
+          // The scanner library is lazy-loaded; fetch it before checking for
+          // jsQR, otherwise only browsers with native BarcodeDetector decode.
+          try {
+            await ensureJsQRLoaded();
+          } catch (loadErr) {
+            console.warn("jsQR unavailable, trying BarcodeDetector:", loadErr);
+          }
           const img = new Image();
           const reader = new FileReader();
           reader.onload = function (e) {
@@ -1538,7 +1577,7 @@ function setShown(el, display) {
       async function loadQuarantineLog() {
         if (!currentAuth || !currentAuth.isAdmin) return;
         try {
-          const res = await fetch("/admin/quarantine-log", {
+          const res = await fetchWithSessionCheck("/admin/quarantine-log", {
             headers: {
               Authorization:
                 "Bearer " + currentAuth.token,
@@ -1589,7 +1628,7 @@ function setShown(el, display) {
           alert("Staff authentication required to export summary reports.");
           return;
         }
-        fetch(`/reports/clearance-summary?format=${encodeURIComponent(fmt)}`, {
+        fetchWithSessionCheck(`/reports/clearance-summary?format=${encodeURIComponent(fmt)}`, {
           headers: {
             Authorization:
               "Bearer " + currentAuth.token
@@ -1698,9 +1737,25 @@ function filterQueueTable() {
       }
 
       // --- SPA UX: Graceful 401 session expiry, Esc modal close, & hash routing ---
+      // Staff-authenticated requests share this wrapper so an expired/revoked
+      // bearer token consistently clears client session state and reopens the
+      // login modal instead of surfacing a raw 401 error alert.
+      async function fetchWithSessionCheck(url, options) {
+        const res = await fetch(url, options);
+        if (res.status === 401) {
+          handleSessionExpired();
+          throw new Error("Session expired — please sign in again.");
+        }
+        return res;
+      }
+
       function handleSessionExpired() {
         currentAuth = null;
         sessionStorage.removeItem("dnsc_auth");
+        if (queuePollInterval) {
+          clearInterval(queuePollInterval);
+          queuePollInterval = null;
+        }
         if (typeof updateSessionUI === "function") updateSessionUI();
         if (typeof showReactiveToast === "function") {
           showReactiveToast("Session expired — please sign in again.", "warning");
@@ -1776,6 +1831,11 @@ function filterQueueTable() {
             body: JSON.stringify({ student_id: sid, code }),
           });
           const data = await resp.json();
+          if (resp.ok && data.otp_token) {
+            sessionStorage.setItem("dnsc_otp_token", data.otp_token);
+          } else {
+            sessionStorage.removeItem("dnsc_otp_token");
+          }
           if (msg) {
             msg.innerText = resp.ok
               ? "Email OTP verified successfully!"
@@ -1808,8 +1868,8 @@ const CLICK_ACTIONS = {
     filterQueueTable();
   },
   "pick-qr-image": (_el, event) => {
-    // The file input lives inside the drop zone; ignore its own bubbled click
-    // so opening the picker cannot re-enter this handler.
+    // Ignore the file input's own bubbled click so opening the picker cannot
+    // re-enter this handler.
     if (event.target && event.target.id === "qrImageInput") return;
     const input = document.getElementById("qrImageInput");
     if (input) input.click();

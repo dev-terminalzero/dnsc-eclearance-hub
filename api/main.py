@@ -29,6 +29,7 @@ from core.database import Base, engine, get_db, SessionLocal
 from core.models import (
     Student,
     ClearanceRecord,
+    ClearanceAuditEvent,
     StaffUser,
     IngestionRejectionLog,
     OfficeType,
@@ -47,7 +48,9 @@ from security.crypto import (
 from security.identity import identity_challenge_matches
 from security.otp import (
     create_student_otp,
+    issue_otp_proof_token,
     send_otp_email,
+    verify_otp_proof_token,
     verify_student_otp,
 )
 from security.rate_limit import (
@@ -87,7 +90,7 @@ class SignOffPayload(BaseModel):
     student_id: str
     # No default: a HOLD placed without remarks must not be recorded as
     # "Cleared through Hub UI".
-    remarks: Optional[str] = None
+    remarks: Optional[str] = Field(default=None, max_length=255)
     status: Optional[ClearanceStatus] = ClearanceStatus.CLEARED
 
 class VerifySlipPayload(BaseModel):
@@ -108,6 +111,9 @@ _STAFF_SEED_ROLES = [
     ("accounting_staff", "ACCOUNTING", "AccPass!2025", False),
     ("registrar_admin", "REGISTRAR", "RegAdmin!2025", True),
 ]
+# Constant-time bcrypt work for unknown usernames during login so response
+# timing does not disclose which staff accounts exist.
+_DUMMY_PASSWORD_HASH = hash_password("not-a-real-staff-account")
 
 
 def _seed_password_override(username: str) -> Optional[str]:
@@ -174,6 +180,38 @@ def _seed_initial_staff() -> None:
         )
 
 
+def _find_demo_password_accounts(db: Session) -> list[str]:
+    """Staff accounts still protected by a password published in this repo."""
+    demo_passwords = {password for _u, _o, password, _a in _STAFF_SEED_ROLES}
+    return sorted(
+        user.username
+        for user in db.scalars(select(StaffUser)).all()
+        if any(verify_password(password, user.password_hash) for password in demo_passwords)
+    )
+
+
+def _assert_no_demo_passwords() -> None:
+    """H8: refuse to serve when DEMO_MODE is off but demo passwords remain.
+
+    Disabling DEMO_MODE must not leave previously seeded accounts reachable
+    with the published starter-kit passwords. Startup fails safe with the
+    exact remediation instead of silently exposing those accounts.
+    """
+    if settings.DEMO_MODE:
+        return
+    with SessionLocal() as db:
+        offending = _find_demo_password_accounts(db)
+    if offending:
+        msg = (
+            "DEMO_MODE=false but these accounts still use published demo "
+            f"passwords: {', '.join(offending)}. Rotate them with "
+            "`python scripts/manage_staff.py reset-password <username> "
+            "<strong_password>` before starting the app."
+        )
+        logger.critical(msg)
+        raise RuntimeError(msg)
+
+
 def _log_security_warnings() -> None:
     """Surfacing insecure defaults beats failing silently in a demo."""
     logger = logging.getLogger("zenith.security")
@@ -214,6 +252,7 @@ def _cleanup_expired_sessions() -> None:
 async def lifespan(app: FastAPI):
     _log_security_warnings()
     await run_in_threadpool(_seed_initial_staff)
+    await run_in_threadpool(_assert_no_demo_passwords)
     await run_in_threadpool(_cleanup_expired_sessions)
     yield
 
@@ -348,12 +387,17 @@ def get_current_staff(
 
     if basic_credentials is not None:
         username = basic_credentials.username
-        login_lockout.check(username)
+        source = client_ip(request)
+        login_lockout.check(username, source)
         user = db.scalar(select(StaffUser).where(StaffUser.username == username))
-        if not user or not verify_password(
-            basic_credentials.password, user.password_hash
-        ):
-            login_lockout.record_failure(username)
+        # Always run a bcrypt comparison, even for unknown usernames, so a
+        # missing account does not return measurably faster (enumeration).
+        valid = verify_password(
+            basic_credentials.password,
+            user.password_hash if user else _DUMMY_PASSWORD_HASH,
+        )
+        if not user or not valid:
+            login_lockout.record_failure(username, source)
             # Only failures consume this quota, so legitimate Basic traffic is
             # never throttled no matter how often a client polls.
             auth_failure_limiter.check(f"basic-fail:{client_ip(request)}")
@@ -362,7 +406,7 @@ def get_current_staff(
                 detail="Invalid authentication credentials",
                 headers={"WWW-Authenticate": "Basic"},
             )
-        login_lockout.record_success(username)
+        login_lockout.record_success(username, source)
         return user
 
     raise HTTPException(
@@ -395,16 +439,21 @@ def get_demo_accounts():
 
 @app.post("/auth/login")
 def login(payload: LoginPayload, request: Request, db: Session = Depends(get_db)):
-    login_rate_limiter.check(f"login:{client_ip(request)}")
-    login_lockout.check(payload.username)
+    source = client_ip(request)
+    login_rate_limiter.check(f"login:{source}")
+    login_lockout.check(payload.username, source)
     user = db.scalar(select(StaffUser).where(StaffUser.username == payload.username))
-    if not user or not verify_password(payload.password, user.password_hash):
-        login_lockout.record_failure(payload.username)
+    valid = verify_password(
+        payload.password,
+        user.password_hash if user else _DUMMY_PASSWORD_HASH,
+    )
+    if not user or not valid:
+        login_lockout.record_failure(payload.username, source)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",
         )
-    login_lockout.record_success(payload.username)
+    login_lockout.record_success(payload.username, source)
     # The row stores only the token digest; this response is the one and only
     # time the client receives the plaintext bearer token.
     session_token, session = create_session(db, user.username)
@@ -445,13 +494,28 @@ def _student_not_found() -> HTTPException:
     )
 
 
-def _require_identity_challenge(student: Student, auth_factor: Optional[str]) -> None:
-    """Hide the record unless the caller also knows the email or surname."""
+def _require_identity_challenge(
+    student: Student, auth_factor: Optional[str], otp_proof: Optional[str] = None
+) -> None:
+    """Hide the record unless the caller proves ownership of the student ID.
+
+    When SMTP delivery is configured (real deployment), an email OTP proof
+    token is mandatory in addition to the knowledge factor; a surname alone
+    is not a secret and must not unlock a clearance record or signed slip.
+    """
     if not identity_challenge_matches(student, auth_factor):
         raise _student_not_found()
+    if settings.otp_required_for_inquiry and not verify_otp_proof_token(
+        otp_proof, student.student_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email OTP verification required. Request a code with /students/request-otp.",
+        )
 
 
 IDENTITY_FACTOR_HEADER = "X-Identity-Factor"
+OTP_PROOF_HEADER = "X-OTP-Token"
 
 
 def identity_factor(request: Request) -> Optional[str]:
@@ -462,6 +526,12 @@ def identity_factor(request: Request) -> Optional[str]:
     ``X-Identity-Factor`` instead.
     """
     value = request.headers.get(IDENTITY_FACTOR_HEADER)
+    return value if value else None
+
+
+def otp_proof_token(request: Request) -> Optional[str]:
+    """Read the short-lived OTP proof token from a request header."""
+    value = request.headers.get(OTP_PROOF_HEADER)
     return value if value else None
 
 
@@ -564,28 +634,33 @@ def health_check(db: Session = Depends(get_db)):
         "demo_mode": settings.DEMO_MODE,
     }
 
+def _load_status_inquiry_snapshot(
+    db: Session, student_id: str, auth_factor: Optional[str], otp_proof: Optional[str]
+) -> tuple[Student, list[ClearanceRecord]]:
+    """Blocking DB work for the async status endpoint (run in a threadpool)."""
+    student = db.scalar(select(Student).where(Student.student_id == student_id))
+    if not student:
+        raise _student_not_found()
+    # Knowledge-Based Identity Challenge + OTP proof when SMTP is configured.
+    _require_identity_challenge(student, auth_factor, otp_proof)
+    records = db.scalars(
+        select(ClearanceRecord).where(ClearanceRecord.student_id == student.student_id)
+    ).all()
+    return student, list(records)
+
+
 @app.get("/clearance/status/{student_id}")
 async def get_clearance_status(
     student_id: str,
     request: Request,
     auth_factor: Optional[str] = Depends(identity_factor),
+    otp_proof: Optional[str] = Depends(otp_proof_token),
     db: Session = Depends(get_db),
 ):
     inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
-    student = db.scalar(
-        select(Student).where(Student.student_id == student_id)
+    student, records = await run_in_threadpool(
+        _load_status_inquiry_snapshot, db, student_id, auth_factor, otp_proof
     )
-    if not student:
-        raise _student_not_found()
-
-    # Knowledge-Based Identity Challenge: a Student ID alone is not enough to
-    # disclose a clearance record. The caller must also present the student's
-    # registered email or surname (exact match).
-    _require_identity_challenge(student, auth_factor)
-
-    records = db.scalars(
-        select(ClearanceRecord).where(ClearanceRecord.student_id == student.student_id)
-    ).all()
 
     records_by_office = _records_by_office(records)
 
@@ -701,6 +776,7 @@ async def get_student_clearance(
     student_id: str,
     request: Request,
     auth_factor: Optional[str] = Depends(identity_factor),
+    otp_proof: Optional[str] = Depends(otp_proof_token),
     db: Session = Depends(get_db),
 ):
     inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
@@ -708,7 +784,7 @@ async def get_student_clearance(
     if not student:
         raise _student_not_found()
 
-    _require_identity_challenge(student, auth_factor)
+    _require_identity_challenge(student, auth_factor, otp_proof)
 
     records_by_office = {r.office: r for r in student.clearance_records}
     office_views = []
@@ -790,13 +866,14 @@ def get_student_hold_summary(
     student_id: str,
     request: Request,
     auth_factor: Optional[str] = Depends(identity_factor),
+    otp_proof: Optional[str] = Depends(otp_proof_token),
     db: Session = Depends(get_db),
 ):
     inquiry_rate_limiter.check(f"inquiry:{client_ip(request)}")
     student = db.scalar(select(Student).where(Student.student_id == student_id))
     if not student:
         raise _student_not_found()
-    _require_identity_challenge(student, auth_factor)
+    _require_identity_challenge(student, auth_factor, otp_proof)
     records = db.scalars(select(ClearanceRecord).where(ClearanceRecord.student_id == student_id)).all()
     pending_count = sum(1 for r in records if r.status != ClearanceStatus.CLEARED)
     return {
@@ -835,14 +912,14 @@ def request_student_otp(
     """
     inquiry_rate_limiter.check(f"otp:{client_ip(request)}")
     student = db.scalar(select(Student).where(Student.student_id == payload.student_id.strip()))
-    delivery = "skipped"
     if student and student.email:
         code, _expires_at = create_student_otp(db, student.student_id)
-        delivery = send_otp_email(student.email, student.student_id, code)
+        send_otp_email(student.email, student.student_id, code)
+    # Never echo delivery status: 'console'/'skipped'/'failed' leaks whether a
+    # Student ID has a registered email and thus whether the account exists.
     return {
         "message": "If the Student ID has a registered email, a verification code has been sent.",
         "expires_in_minutes": settings.OTP_TTL_MINUTES,
-        "delivery": delivery if settings.DEMO_MODE else "sent",
     }
 
 
@@ -860,9 +937,12 @@ def verify_student_otp_endpoint(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired verification code.",
         )
+    proof_token, ttl_seconds = issue_otp_proof_token(sid)
     return {
         "verified": True,
         "student_id": sid,
+        "otp_token": proof_token,
+        "expires_in_seconds": ttl_seconds,
         "message": "Email OTP verified successfully.",
     }
 
@@ -949,6 +1029,7 @@ def staff_sign_off(
         status=new_status,
         remarks=remarks,
         updated_by=staff.username,
+        manual=True,
     )
     db.commit()
 
@@ -1071,6 +1152,41 @@ def get_clearance_audit_logs(
         for r in records
     ]
     return {"clearance_audit_trail": trail}
+
+
+@app.get("/admin/clearance-history")
+def get_clearance_history(
+    student_id: Optional[str] = None,
+    limit: int = Query(200, ge=1, le=1000),
+    staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+):
+    """Append-only timeline of every clearance state change (H9)."""
+    if not staff.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
+    stmt = (
+        select(ClearanceAuditEvent)
+        .order_by(ClearanceAuditEvent.changed_at.desc(), ClearanceAuditEvent.id.desc())
+        .limit(limit)
+    )
+    if student_id:
+        stmt = stmt.where(ClearanceAuditEvent.student_id == student_id.strip())
+    events = db.scalars(stmt).all()
+    return {
+        "history": [
+            {
+                "student_id": e.student_id,
+                "masked_student_id": mask_student_id(e.student_id),
+                "office": e.office.value,
+                "old_status": e.old_status.value if e.old_status else None,
+                "new_status": e.new_status.value,
+                "remarks": e.remarks,
+                "updated_by": e.updated_by,
+                "changed_at": e.changed_at.isoformat() if e.changed_at else None,
+            }
+            for e in events
+        ]
+    }
 
 @app.post("/admin/trigger-import")
 async def trigger_import_pipeline(

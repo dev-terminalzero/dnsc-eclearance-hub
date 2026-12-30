@@ -25,7 +25,6 @@ import api.main as main_module
 from support import (
     REPO_ROOT,
     STATIC_DIR,
-    TEST_ENGINE,
     TestingSessionLocal,
     _admin_token,
     _declared_actions,
@@ -190,7 +189,6 @@ def test_scheduler_cycle_does_not_leak_error_details(monkeypatch, capsys):
         raise RuntimeError("http://registrar.internal/api?key=SUPER-SECRET")
 
     monkeypatch.setattr(scheduler_module, "fetch_all_registrar_students", _boom)
-    monkeypatch.setattr(scheduler_module, "engine", TEST_ENGINE)
     monkeypatch.setattr(scheduler_module, "SessionLocal", TestingSessionLocal)
     monkeypatch.setattr(
         scheduler_module,
@@ -255,6 +253,68 @@ def test_index_asset_urls_are_content_hashed():
     for name, version in assets.items():
         expected = hashlib.sha256((STATIC_DIR / name).read_bytes()).hexdigest()[:8]
         assert version == expected, name
+
+
+def test_qr_scanner_loads_jsqr_and_survives_drop_zone_reset():
+    """H2/H3: jsQR must be fetched on demand, and the file input cannot live
+    inside the drop zone whose innerHTML is replaced on login/logout."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+
+    assert html.index('id="qrImageInput"') < html.index('id="qrDropZone"')
+    scanner = js.split("async function processQRImageFile", 1)[1].split(
+        "// --- TAB 2", 1
+    )[0]
+    assert "await ensureJsQRLoaded();" in scanner
+    assert "typeof jsQR !== \"undefined\"" in scanner
+
+
+def test_session_expiry_tamper_gating_and_failure_alerts_are_wired():
+    """M1/M2/M4: 401s trigger the shared expiry handler, public verifiers
+    cannot use the staff-only tamper demo, and bulk actions check res.ok."""
+    js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+
+    wrapper = js.split("async function fetchWithSessionCheck", 1)[1].split(
+      "function handleSessionExpired", 1
+    )[0]
+    assert "if (res.status === 401)" in wrapper
+    assert "handleSessionExpired();" in wrapper
+
+    verify = js.split("async function verifySlip", 1)[1].split(
+        "async function simulateTamperRevocation", 1
+    )[0]
+    assert 'setShown(tamperSec, currentAuth ? "block" : "none");' in verify
+
+    tamper = js.split("async function simulateTamperRevocation", 1)[1].split(
+        "// --- TAB 4", 1
+    )[0]
+    assert "Staff authentication is required to simulate a hold." in tamper
+    assert "if (!res.ok)" in tamper
+
+    fast_clear = js.split("async function adminFastClearStudent", 1)[1].split(
+        "// --- TAB 2", 1
+    )[0]
+    assert "fetchWithSessionCheck(`/offices/${off}/sign-off`" in fast_clear
+    assert "if (!res.ok)" in fast_clear
+
+
+def test_mobile_breakpoint_contains_header_tab_and_toolbar_overflow_fixes():
+    """At 375px the overflow came from the signed-in user menu, the tab bar
+    and the office queue toolbar; tables already scroll horizontally. This
+    contract test guards the CSS rules (visual verification needs a browser).
+    """
+    css = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    mobile = css.split("@media (max-width: 640px)", 1)[1].split("\n      }", 1)[0]
+
+    for fragment in (
+        ".header-content",
+        ".user-menu-btn",
+        ".nav-tabs",
+        "#officePortalContent .card > .u-d-flex",
+        "#officeSelect",
+        "min-width: 0 !important",
+    ):
+        assert fragment in mobile, f"missing mobile overflow fix: {fragment}"
 
 
 def test_templates_carry_no_inline_styles():

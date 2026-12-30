@@ -1,9 +1,11 @@
 import dataclasses
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
@@ -80,6 +82,8 @@ def _signed_file(directory: Path, filename: str, content: bytes, source: str) ->
         "file": filename,
         "source": source,
         "sha256": hashlib.sha256(content).hexdigest(),
+        "nonce": uuid.uuid4().hex,
+        "issued_at": datetime.now(timezone.utc).isoformat(),
     }
     canonical = json.dumps(manifest_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
     manifest_body["signature"] = hmac.new(

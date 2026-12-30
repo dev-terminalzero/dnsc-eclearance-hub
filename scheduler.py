@@ -4,7 +4,7 @@ import logging
 import signal
 import time
 from sqlalchemy import select
-from core.database import SessionLocal, Base, engine
+from core.database import SessionLocal
 from core.models import ClearanceRecord, OfficeType, ClearanceStatus
 from importers.pipeline import fetch_all_registrar_students, process_registrar_records, scan_drop_folder
 from security.crypto import mask_student_id
@@ -12,8 +12,21 @@ from security.crypto import mask_student_id
 logger = logging.getLogger("zenith.scheduler")
 
 
+def _run_migrations() -> None:
+    """Bring the schema to head with Alembic, as the API container does.
+
+    ``Base.metadata.create_all`` only creates missing tables; it never adds
+    columns or tables introduced by later migrations to an existing database,
+    so a scheduler started on an older database would fail obscurely mid-cycle
+    (or silently query a stale schema).
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    command.upgrade(Config("alembic.ini"), "head")
+
+
 async def run_scheduled_cycle(poll_registrar: bool = True) -> dict:
-    Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         reg_stats = {"skipped": 1}
         if poll_registrar:
@@ -30,7 +43,6 @@ async def run_scheduled_cycle(poll_registrar: bool = True) -> dict:
             logger.error("Drop-folder scan failed: %s", exc)
             drop_stats = {"error": "Drop-folder scan failed; see logs."}
 
-        print("\n=== DNSC e-CLEARANCE HUB: SCHEDULED HOLD SUMMARY (R2) ===")
         hold_summary = {}
         for off in OfficeType:
             holds = db.scalars(
@@ -40,9 +52,11 @@ async def run_scheduled_cycle(poll_registrar: bool = True) -> dict:
                 )
             ).all()
             hold_summary[off.value] = len(holds)
-            print(f"[{off.value}] Active Holds: {len(holds)}")
+            logger.info("[%s] Active Holds: %s", off.value, len(holds))
             for h in holds[:3]:
-                print(f"   -> Student {mask_student_id(h.student_id)}: {h.remarks}")
+                logger.info(
+                    "   -> Student %s: %s", mask_student_id(h.student_id), h.remarks
+                )
 
         return {"registrar": reg_stats, "drop_folder": drop_stats, "hold_summary": hold_summary}
 
@@ -56,6 +70,21 @@ def main():
 
     if args.interval <= 0:
         parser.error("--interval must be a positive number of seconds")
+
+    # Migrate before basicConfig: alembic/env.py applies fileConfig from
+    # alembic.ini, which would otherwise clobber the scheduler's handlers.
+    try:
+        _run_migrations()
+    except Exception as exc:  # noqa: BLE001 - startup must fail loudly, not mid-cycle
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
+        logger.error(
+            "Schema migration failed (%s); run `alembic upgrade head` manually.",
+            type(exc).__name__,
+        )
+        raise SystemExit(1) from exc
 
     logging.basicConfig(
         level=logging.INFO,

@@ -73,6 +73,18 @@ def setup_test_db():
 
 
 @pytest.fixture(autouse=True)
+def reset_holiday_caches():
+    """Holiday caches are process-global; isolate every test."""
+    import services.holidays as holidays_module
+
+    holidays_module._HOLIDAY_CACHE.clear()
+    holidays_module._FALLBACK_CACHE.clear()
+    yield
+    holidays_module._HOLIDAY_CACHE.clear()
+    holidays_module._FALLBACK_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
 def reset_auth_throttles():
     """Rate limiters and lockouts are process-global; isolate every test."""
     limiters = (

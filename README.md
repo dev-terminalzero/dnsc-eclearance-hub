@@ -36,6 +36,9 @@ Copy `.env.example` to `.env`. `core/config.py` loads it automatically on startu
 | REGISTRAR_API_URL | Registrar collection endpoint. Must include the path (the client appends `?page=...&size=...`). |
 | REGISTRAR_API_KEY | Authentication key sent via `X-API-Key` header |
 | DROP_FOLDER_PATH | Local directory containing HMAC-signed batch drops |
+| DROP_MANIFEST_MAX_AGE_SECONDS | Max age (seconds) of signed drop manifests carrying `issued_at` (default `86400`) |
+| DEMO_MODE | Enables published demo passwords and `/auth/demo-accounts` (default `false`; set `true` only for local demos) |
+| REQUIRE_EMAIL_OTP | Require a verified email OTP proof on public inquiry endpoints when `SMTP_HOST` is set and `DEMO_MODE=false` (default `true`) |
 | NAGER_DATE_BASE_URL | Nager.Date API endpoint for Philippine public holidays |
 | CORS_ALLOW_ORIGINS | Comma-separated browser origins allowed to call the API with credentials |
 | STAFF_PASSWORD_\<USERNAME\> | Password for a seeded staff role (`OSA_OFFICER`, `LIBRARY_STAFF`, `ACCOUNTING_STAFF`, `REGISTRAR_ADMIN`). Required for each role when `DEMO_MODE=false`; roles without one are not created and a startup error names the missing variables |
@@ -46,6 +49,9 @@ Copy `.env.example` to `.env`. `core/config.py` loads it automatically on startu
 > values. With `DEMO_MODE=false` the Hub refuses to seed any account whose
 > `STAFF_PASSWORD_<USERNAME>` is unset, so a real deployment cannot boot with
 > the published demo passwords; set the four passwords before the first start.
+> On startup with `DEMO_MODE=false`, the Hub also refuses to boot if any
+> existing staff account still has one of the published demo passwords; rotate
+> it with `python scripts/manage_staff.py reset-password <username> <password>`.
 >
 > **Demo OTP codes are printed to the server console.** With `DEMO_MODE=true` and no
 > `SMTP_HOST`, `/students/request-otp` writes the six-digit code to stderr as
@@ -64,6 +70,13 @@ in `Referer` headers. An unknown Student ID **and** a failed identity
 challenge both get the same `404 Student record not found…` answer on every one
 of these endpoints, so a guessed ID cannot be confirmed, and the response never
 echoes the submitted ID back.
+
+When `SMTP_HOST` is configured and `DEMO_MODE=false`, a surname is no longer
+enough: `/students/request-otp` sends a six-digit code and
+`/students/verify-otp` returns a short-lived `otp_token` bound to that student
+ID. Public inquiry requests must send it in the `X-OTP-Token` header (the UI
+stores it automatically after verification). Without a valid proof, the
+endpoints answer `403 Email OTP verification required`.
 
 ```bash
 curl -H "X-Identity-Factor: DELA CRUZ" \
@@ -158,12 +171,12 @@ python scheduler.py --interval 300
 ---
 
 ### 7. Running the Automated Test Suite
-- Run the full pytest suite (120 unit, integration, trap, and security tests, split by area):
+- Run the full pytest suite (164 unit, integration, trap, and security tests, split by area):
 ```powershell
 python -m pytest -v
 
 ```
-- The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_importers`, `test_operations`, `test_reports_pdf`.
+- The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_data_integrity_feeds`, `test_importers`, `test_manual_hold_protection`, `test_migrations`, `test_operations`, `test_reports_pdf`, `test_security_hardening`.
 - Lint and syntax checks: `ruff check .` (config in `pyproject.toml`).
 - Dependency review: `pip-audit -r requirements.txt` runs as its own CI job and blocks the build; Dependabot keeps the pins current (grouped minor/patch PRs, weekly). One advisory is ignored with a reason: `CVE-2026-137940` in Pillow has no fixed release yet and needs `ImageMath` arithmetic on a crafted TIFF, which this app never does — Pillow is only a reportlab dependency and the PDF path is text-only.
 - Run the same tests against PostgreSQL instead of in-memory SQLite:
@@ -171,7 +184,7 @@ python -m pytest -v
 $env:TEST_DATABASE_URL = "postgresql+psycopg2://dnsc:dnsc@localhost:5432/dnsc_test"
 python -m pytest -v
 ```
-  The full 120-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
+  The full 164-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
   `postgres:16` service container, and it was verified locally over both TCP and a
   Unix socket), so the SQLite test database is a speed choice, not a coverage limit.
   Without Docker you can get a throwaway server with `pip install pgserver`:
@@ -203,3 +216,6 @@ python -m pytest -v
   ```
 
 ---
+
+## 9. Contributing & Branch Naming
+- **Branch names:** Every branch created for work in this repository and pushed to `origin` must be renamed/chosen as a short, descriptive `<type>/<slug>` name (e.g. `fix/manual-hold-import`) — with no connection to Arena or any LLM/AI tool, session ID, or generated workspace name. Rename any automatically created tool/session branch before pushing it. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full rule, examples, and rename steps.

@@ -43,7 +43,14 @@ inquiry_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=
 
 
 class LoginLockoutTracker:
-    """Per-username cooldown after consecutive failed login attempts."""
+    """Per-(username, source IP) cooldown after consecutive failed logins.
+
+    Keying only on username lets one attacker lock every staff account out for
+    everyone by sending five bad passwords; including the client address keeps
+    the cooldown a per-source defence without denying service to legitimate
+    users on other networks. Call ``reset_success`` to clear a user's failures
+    across all sources once they authenticate successfully.
+    """
 
     def __init__(self, max_failures: int = 5, lockout_seconds: int = 60) -> None:
         self.max_failures = max_failures
@@ -52,10 +59,15 @@ class LoginLockoutTracker:
         self._locked_until: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def check(self, username: str) -> None:
+    @staticmethod
+    def _key(username: str, source: str) -> str:
+        return f"{source}|{username}"
+
+    def check(self, username: str, source: str = "local") -> None:
+        key = self._key(username, source)
         now = time.monotonic()
         with self._lock:
-            until = self._locked_until.get(username, 0.0)
+            until = self._locked_until.get(key, 0.0)
             if until > now:
                 retry_after = max(1, int(until - now))
                 raise HTTPException(
@@ -63,20 +75,25 @@ class LoginLockoutTracker:
                     detail="Account temporarily locked due to repeated failed logins.",
                     headers={"Retry-After": str(retry_after)},
                 )
-            if username in self._locked_until:
-                del self._locked_until[username]
-                self._failures[username] = 0
+            if key in self._locked_until:
+                del self._locked_until[key]
+                self._failures[key] = 0
 
-    def record_failure(self, username: str) -> None:
+    def record_failure(self, username: str, source: str = "local") -> None:
+        key = self._key(username, source)
         with self._lock:
-            self._failures[username] += 1
-            if self._failures[username] >= self.max_failures:
-                self._locked_until[username] = time.monotonic() + self.lockout_seconds
+            self._failures[key] += 1
+            if self._failures[key] >= self.max_failures:
+                self._locked_until[key] = time.monotonic() + self.lockout_seconds
 
-    def record_success(self, username: str) -> None:
+    def record_success(self, username: str, source: str | None = None) -> None:
         with self._lock:
-            self._failures.pop(username, None)
-            self._locked_until.pop(username, None)
+            for key in list(self._locked_until):
+                if key == self._key(username, source) or (source is None and key.endswith(f"|{username}")):
+                    self._locked_until.pop(key, None)
+            for key in list(self._failures):
+                if key == self._key(username, source) or (source is None and key.endswith(f"|{username}")):
+                    self._failures.pop(key, None)
 
     def reset(self) -> None:
         with self._lock:

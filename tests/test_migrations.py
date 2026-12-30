@@ -27,7 +27,9 @@ from support import REPO_ROOT, TEST_DATABASE_URL, TEST_DB_IS_SQLITE
 MODEL_TABLES = {
     "students",
     "clearance_records",
+    "clearance_audit_events",
     "ingestion_rejections",
+    "ingested_drops",
     "staff_users",
     "staff_sessions",
     "student_otps",
