@@ -1,11 +1,13 @@
 name: postgres
 
-# Manual only while the PostgreSQL suite hang is investigated: it previously
-# ran as a blocking PR job and sat in the test step for over 90 minutes with
-# no timeout and no log output. Re-enable push/pull_request triggers here
-# only after a separate fix makes this job finish reliably.
+# Gating again after the suite hang was fixed (leaked test sessions held
+# PostgreSQL locks past fixture teardown). The bounded timeout and verbose
+# log stay, so any future stall fails fast with output instead of hanging.
 on:
   workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
