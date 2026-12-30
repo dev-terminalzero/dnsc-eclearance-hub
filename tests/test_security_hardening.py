@@ -1,15 +1,14 @@
 """Regression tests for auth defaults, lockout scope, OTP gating and audit history."""
 
 import dataclasses
-import logging
 
 import pytest
 from sqlalchemy import select
 
 import api.main as main_module
 from core.config import Settings, settings
-from core.models import ClearanceStatus, OfficeType, StaffUser
-from security.crypto import generate_clearance_slip_token, hash_password, verify_password
+from core.models import OfficeType, StaffUser
+from security.crypto import generate_clearance_slip_token, hash_password
 from security.otp import create_student_otp
 from support import TestingSessionLocal, client
 
