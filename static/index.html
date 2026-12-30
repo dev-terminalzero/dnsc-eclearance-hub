@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DNSC e-Clearance Hub | Davao del Norte State College</title>
-    <link rel="stylesheet" href="/static/styles.css?v=3" />
+    <link rel="stylesheet" href="/static/styles.css?v=22d8bdaa" />
   </head>
   <body>
     <!-- Institutional Header -->
@@ -435,19 +435,21 @@
             cryptographic authenticity and check for real-time post-issuance
             database revocations.
           </div>
-          <!-- QR Code Image Drop & File Scanner Zone -->
+          <!-- QR Code Image Drop & File Scanner Zone. The file input is a
+               sibling of the drop zone so resetting the zone's innerHTML on
+               login/logout never destroys the input or its selected file. -->
+          <input
+            type="file"
+            id="qrImageInput"
+            accept="image/*"
+            hidden
+            data-change-action="qr-upload" />
           <div class="u-border-2px-dashed-primary u-radius-radius u-bg-pearl u-p-125rem u-ta-center u-mb-125rem u-pointer u-transition-all-02s-ease"
             id="qrDropZone"
             data-action="pick-qr-image"
             data-dropzone="qr"
 
           >
-            <input
-              type="file"
-              id="qrImageInput"
-              accept="image/*"
-              hidden
-              data-change-action="qr-upload" />
             <div class="u-fw-700 u-text-primary u-fs-095rem">
               Upload or Drop QR Code Image (PNG / JPG / Screenshot)
             </div>
@@ -830,6 +832,6 @@
 
     
     <!-- Asset URLs get the content hash appended by the / route. -->
-    <script src="/static/app.js?v=0" defer></script>
+    <script src="/static/app.js?v=73d4c96f" defer></script>
   </body>
 </html>

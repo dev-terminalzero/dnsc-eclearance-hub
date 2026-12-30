@@ -22,9 +22,12 @@ from core.config import settings
 from core.models import (
     Student,
     ClearanceRecord,
+    ClearanceAuditEvent,
     IngestionRejectionLog,
+    IngestedDrop,
     OfficeType,
     ClearanceStatus,
+    utc_now,
 )
 from core.schemas import (
     REGISTRAR_ENROLLED_STATUS,
@@ -33,9 +36,46 @@ from core.schemas import (
     LibraryBorrowerItem,
     AccountingCSVRow,
 )
-from security.crypto import verify_drop_file_manifest, SecurityError
+from security.crypto import (
+    verify_drop_file_manifest,
+    read_drop_manifest,
+    validate_drop_manifest_freshness,
+    SecurityError,
+)
 
 logger = logging.getLogger("zenith.importer")
+
+
+def consume_drop_manifest(db: Session, file_path: Path, manifest_path: Path) -> bytes:
+    """Verify a signed drop once and record its signature to stop replays.
+
+    A valid signed file could previously be copied back into the drop folder
+    indefinitely, re-applying an old snapshot over newer office records. The
+    HMAC signature covers the manifest body (file, source, sha256, nonce,
+    issued_at), so storing it in ``ingested_drops`` makes every bundle single-use.
+    """
+    raw_bytes = verify_drop_file_manifest(file_path, manifest_path)
+    body = read_drop_manifest(manifest_path)
+    validate_drop_manifest_freshness(body)
+
+    signature = body["signature"]
+    try:
+        db.add(
+            IngestedDrop(
+                signature=signature,
+                file_name=file_path.name[:255],
+                source=str(body.get("source", ""))[:30],
+                nonce=str(body.get("nonce", ""))[:64] or None,
+                ingested_at=utc_now(),
+            )
+        )
+        db.flush()
+    except IntegrityError:
+        # A failed INSERT leaves the session in a pending-rollback state; clear
+        # it so scan_drop_folder can log the rejection and quarantine the file.
+        db.rollback()
+        raise SecurityError(f"REJECTED {file_path.name}: duplicate or replayed signed drop") from None
+    return raw_bytes
 
 
 def log_rejection(db: Session, source: str, raw_payload: str, reason: str) -> None:
@@ -92,16 +132,46 @@ def upsert_clearance(
     status: ClearanceStatus,
     remarks: str | None,
     updated_by: str = "SYSTEM_IMPORT",
-) -> None:
+    manual: bool = False,
+) -> bool:
+    """Write one office clearance row; return False if a manual HOLD was kept.
+
+    Authoritative feeds (Registrar API, signed Library XML, signed Accounting
+    CSV) must never erase a HOLD placed by a staff member: doing so silently
+    revokes a valid clearance slip and can let a flagged student pass. Only a
+    staff sign-off (``manual=True``) may clear a manual override.
+    """
     stmt = select(ClearanceRecord).where(
         ClearanceRecord.student_id == student_id,
         ClearanceRecord.office == office,
     )
     record = db.scalar(stmt)
+    if record and record.manual_override and not manual:
+        logger.info(
+            "Preserving manual HOLD for %s/%s during %s update",
+            student_id,
+            office.value,
+            updated_by,
+        )
+        return False
+
+    manual_override = manual and status == ClearanceStatus.HOLD
+    old_status = record.status if record else None
+    changed = (
+        record is None
+        or record.status != status
+        or record.remarks != remarks
+        or record.updated_by != updated_by
+        or record.manual_override != manual_override
+    )
+    if not changed:
+        return True
+
     if record:
         record.status = status
         record.remarks = remarks
         record.updated_by = updated_by
+        record.manual_override = manual_override
     else:
         db.add(
             ClearanceRecord(
@@ -110,9 +180,24 @@ def upsert_clearance(
                 status=status,
                 remarks=remarks,
                 updated_by=updated_by,
+                manual_override=manual_override,
             )
         )
+    # Append-only history: every state transition is recorded, including the
+    # original creation and changes made by staff or authoritative imports.
+    db.add(
+        ClearanceAuditEvent(
+            student_id=student_id,
+            office=office,
+            old_status=old_status,
+            new_status=status,
+            remarks=remarks[:255] if remarks else None,
+            updated_by=updated_by[:60],
+            changed_at=utc_now(),
+        )
+    )
     db.flush()
+    return True
 
 
 MAX_REGISTRAR_PAGES = 1000
@@ -336,9 +421,9 @@ def process_registrar_records(db: Session, raw_records: list[dict[str, Any]]) ->
             with db.begin_nested():
                 _apply_registrar_record(db, item)
         except (ValidationError, ValueError) as exc:
-            logger.warning(
-                "Registrar record rejected: %s", _validation_reason(exc), exc_info=True
-            )
+            # No exc_info: pydantic's ValidationError.__str__ embeds the raw
+            # student record, which would leak PII into the server logs.
+            logger.warning("Registrar record rejected: %s", _validation_reason(exc))
             log_rejection(
                 db,
                 "REGISTRAR_API",
@@ -348,7 +433,7 @@ def process_registrar_records(db: Session, raw_records: list[dict[str, Any]]) ->
             stats["rejected"] += 1
             continue
         except IntegrityError as exc:
-            logger.warning("Registrar record hit a constraint", exc_info=True)
+            logger.warning("Registrar record hit a constraint: %s", _integrity_reason(exc))
             log_rejection(
                 db,
                 "REGISTRAR_API",
@@ -365,20 +450,32 @@ def process_registrar_records(db: Session, raw_records: list[dict[str, Any]]) ->
 
 
 def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict[str, int]:
-    raw_bytes = verify_drop_file_manifest(xml_path, manifest_path)
+    raw_bytes = consume_drop_manifest(db, xml_path, manifest_path)
     stats = {"processed": 0, "rejected": 0}
 
     try:
-        root = ET.fromstring(raw_bytes.decode("utf-8"))
+        # utf-8-sig accepts the UTF-8 BOM emitted by Excel/PowerShell exports;
+        # plain utf-8 leaves \ufeff before the root element and breaks parsing.
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        log_rejection(db, "LIBRARY_XML", xml_path.name, "Non-UTF-8 payload; file was not processed")
+        db.commit()
+        raise SecurityError(f"Non-UTF-8 encoding in {xml_path.name}") from exc
+
+    try:
+        root = ET.fromstring(text)
     except Exception as exc:
-        # The parser message can quote fragments of the file; keep the detail
-        # in the server log and store a bare reason for admins.
-        logger.warning("Malformed XML in %s", xml_path.name, exc_info=True)
+        # The parser exception and traceback quote fragments of the offending
+        # XML; log only the filename and store a bare reason for admins.
+        logger.warning("Malformed XML in %s", xml_path.name)
         log_rejection(db, "LIBRARY_XML", xml_path.name, "Malformed XML syntax")
         db.commit()
         raise SecurityError(f"Malformed XML in {xml_path.name}") from exc
 
     card_aggregates = defaultdict(lambda: {"books": 0, "fines": Decimal("0.00"), "cards": []})
+    # Rejected cards must never clear a student: a malformed fine or negative
+    # book count can hide an unpaid obligation that a clean card cannot offset.
+    rejected_cards_by_student: dict[str, list[str]] = defaultdict(list)
 
     borrowers = root.findall("./borrower")
     if not borrowers:
@@ -411,6 +508,9 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
                 f"Trap caught ({raw_dict['card']}): {err_msg}",
             )
             stats["rejected"] += 1
+            raw_id = raw_dict["student_no"].strip()
+            if raw_id and db.scalar(select(Student.student_id).where(Student.student_id == raw_id)):
+                rejected_cards_by_student[raw_id].append(raw_dict["card"])
             continue
 
         stmt = select(Student.student_id).where(Student.student_id == validated.student_no)
@@ -428,11 +528,21 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
         card_aggregates[validated.student_no]["fines"] += validated.unpaid_fines
         card_aggregates[validated.student_no]["cards"].append(validated.card)
 
-    for student_id, agg in card_aggregates.items():
-        is_clear = agg["books"] == 0 and agg["fines"] == Decimal("0.00")
+    for student_id in sorted(set(card_aggregates) | set(rejected_cards_by_student)):
+        agg = card_aggregates.get(
+            student_id, {"books": 0, "fines": Decimal("0.00"), "cards": []}
+        )
+        rejected = rejected_cards_by_student.get(student_id, [])
+        is_clear = (
+            agg["books"] == 0
+            and agg["fines"] == Decimal("0.00")
+            and not rejected
+        )
         status = ClearanceStatus.CLEARED if is_clear else ClearanceStatus.HOLD
-        remarks = f"Books: {agg['books']}, Fines: PHP {agg['fines']:.2f} (Cards: {', '.join(agg['cards'])})"
-        upsert_clearance(db, student_id, OfficeType.LIBRARY, status, remarks)
+        remarks = f"Books: {agg['books']}, Fines: PHP {agg['fines']:.2f} (Cards: {', '.join(agg['cards']) or 'none'})"
+        if rejected:
+            remarks += f"; unresolved card(s): {', '.join(rejected)}"
+        upsert_clearance(db, student_id, OfficeType.LIBRARY, status, remarks[:255])
         stats["processed"] += 1
 
     db.commit()
@@ -440,17 +550,36 @@ def ingest_library_xml(db: Session, xml_path: Path, manifest_path: Path) -> dict
 
 
 def ingest_accounting_csv(db: Session, csv_path: Path, manifest_path: Path) -> dict[str, int]:
-    raw_bytes = verify_drop_file_manifest(csv_path, manifest_path)
+    raw_bytes = consume_drop_manifest(db, csv_path, manifest_path)
     stats = {"processed": 0, "rejected": 0}
 
-    reader = csv.DictReader(io.StringIO(raw_bytes.decode("utf-8")))
+    try:
+        # utf-8-sig strips a leading BOM so the first CSV header is "StudentNo",
+        # not "\ufeffStudentNo" (which would reject every row).
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        log_rejection(db, "ACCOUNTING_CSV", csv_path.name, "Non-UTF-8 payload; file was not processed")
+        db.commit()
+        raise SecurityError(f"Non-UTF-8 encoding in {csv_path.name}") from exc
+
+    # Aggregate all valid rows per student before writing one clearance record:
+    # writing per row lets a later zero-balance term silently erase an earlier
+    # unpaid balance (last-row-wins), clearing a student who still owes money.
+    balances: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
+    terms_by_student: dict[str, list[str]] = defaultdict(list)
+    rejected_rows_by_student: dict[str, int] = defaultdict(int)
+
+    reader = csv.DictReader(io.StringIO(text))
     for row in reader:
+        raw_id = str(row.get("StudentNo", row.get("student_no", "")) or "").strip()
         try:
             validated = AccountingCSVRow.model_validate(row)
         except (ValidationError, ValueError) as exc:
             err_msg = _validation_reason(exc)
             log_rejection(db, "ACCOUNTING_CSV", json.dumps(row, default=str), f"Trap caught: {err_msg}")
             stats["rejected"] += 1
+            if raw_id and db.scalar(select(Student.student_id).where(Student.student_id == raw_id)):
+                rejected_rows_by_student[raw_id] += 1
             continue
 
         stmt = select(Student.student_id).where(Student.student_id == validated.student_no)
@@ -475,11 +604,20 @@ def ingest_accounting_csv(db: Session, csv_path: Path, manifest_path: Path) -> d
                 validated.balance,
             )
 
-        is_clear = validated.balance <= Decimal("0.00")
-        status = ClearanceStatus.CLEARED if is_clear else ClearanceStatus.HOLD
-        remarks = f"Balance: PHP {validated.balance:.2f} (Term: {validated.term})"
-        upsert_clearance(db, validated.student_no, OfficeType.ACCOUNTING, status, remarks)
+        balances[validated.student_no] += validated.balance
+        terms_by_student[validated.student_no].append(validated.term)
         stats["processed"] += 1
+
+    for student_id in sorted(set(balances) | set(rejected_rows_by_student)):
+        total = balances.get(student_id, Decimal("0.00"))
+        rejected = rejected_rows_by_student.get(student_id, 0)
+        is_clear = total <= Decimal("0.00") and rejected == 0
+        status = ClearanceStatus.CLEARED if is_clear else ClearanceStatus.HOLD
+        terms = ", ".join(dict.fromkeys(terms_by_student.get(student_id, [])))[:120]
+        remarks = f"Balance: PHP {total:.2f} (Terms: {terms or 'none'})"
+        if rejected:
+            remarks += f"; {rejected} rejected row(s) require manual review"
+        upsert_clearance(db, student_id, OfficeType.ACCOUNTING, status, remarks[:255])
 
     db.commit()
     return stats
@@ -532,6 +670,12 @@ def scan_drop_folder(db: Session) -> dict[str, dict[str, int]]:
                 "Missing HMAC manifest; file was not processed",
             )
             db.commit()
+            # Quarantine the unsigned file so subsequent cycles do not re-log
+            # the same violation and grow the rejection table indefinitely.
+            dest_file = quarantine_dir / file_path.name
+            if dest_file.exists():
+                dest_file.unlink()
+            file_path.replace(dest_file)
             continue
 
         try:

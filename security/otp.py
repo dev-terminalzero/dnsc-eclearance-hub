@@ -1,12 +1,13 @@
 """Short-lived, single-use Email OTP helpers for student verification."""
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 import hashlib
 import hmac
 import logging
 import secrets
 import smtplib
-from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 
+import jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -76,6 +77,42 @@ def verify_student_otp(db: Session, student_id: str, code: str) -> bool:
         db.delete(otp)
     db.commit()
     return False
+
+
+def issue_otp_proof_token(student_id: str) -> tuple[str, int]:
+    """Mint a short-lived JWT proving the student verified their email OTP.
+
+    Returns ``(token, expires_in_seconds)``. The token is bound to one student
+    ID and a distinct ``purpose`` claim so it can never be mistaken for a
+    clearance slip or a staff session token.
+    """
+    now = datetime.now(timezone.utc)
+    ttl_seconds = settings.OTP_TTL_MINUTES * 60
+    payload = {
+        "sub": student_id,
+        "purpose": "student_email_otp",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=ttl_seconds)).timestamp()),
+        "iss": "DNSC_ECLEARANCE_HUB",
+    }
+    token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return token, ttl_seconds
+
+
+def verify_otp_proof_token(token: str | None, student_id: str) -> bool:
+    """Return True only for an unexpired OTP proof issued to this student."""
+    if not token:
+        return False
+    try:
+        claims = jwt.decode(
+            token,
+            settings.JWT_SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            issuer="DNSC_ECLEARANCE_HUB",
+        )
+    except jwt.PyJWTError:
+        return False
+    return claims.get("purpose") == "student_email_otp" and claims.get("sub") == student_id
 
 
 def send_otp_email(to_email: str, student_id: str, code: str) -> str:

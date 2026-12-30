@@ -11,10 +11,12 @@ Run directly to write drop files and serve the mock API:
     python scripts/seed_demo.py --drops-only
 """
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
 import sys
+import uuid
 from pathlib import Path
 
 import uvicorn
@@ -35,11 +37,13 @@ def _write_manifest(
     source: str,
     record_count: int | None = None,
 ) -> dict:
-    """Build the R14 manifest contract: file/source/sha256 + HMAC signature."""
+    """Build the R14 manifest contract: file/source/sha256/nonce/issued_at + HMAC."""
     manifest_body = {
         "file": filename,
         "source": source,
         "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "nonce": uuid.uuid4().hex,
+        "issued_at": datetime.now(timezone.utc).isoformat(),
     }
     if record_count is not None:
         manifest_body["record_count"] = record_count

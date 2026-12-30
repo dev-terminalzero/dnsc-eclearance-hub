@@ -63,6 +63,10 @@ class ClearanceRecord(Base):
     )
     remarks: Mapped[str | None] = mapped_column(String(255), nullable=True)
     updated_by: Mapped[str] = mapped_column(String(60), default="SYSTEM_IMPORT", nullable=False)
+    # Set when a staff member places a HOLD so authoritative imports cannot
+    # silently clear it (and revoke a valid clearance slip). A staff CLEARED
+    # sign-off releases the override.
+    manual_override: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     student: Mapped["Student"] = relationship("Student", back_populates="clearance_records")
@@ -72,6 +76,44 @@ class ClearanceRecord(Base):
         Index("ix_clearance_student_status", "student_id", "status"),
         Index("ix_clearance_office_status", "office", "status"),
     )
+
+
+class IngestedDrop(Base):
+    """Single-use ledger of verified signed drop manifests (C4 replay defence).
+
+    The HMAC signature covers the full manifest body (including its nonce and
+    issued_at), so recording it makes an already-ingested bundle impossible to
+    replay even after it has been moved to ``processed/`` or deleted.
+    """
+
+    __tablename__ = "ingested_drops"
+
+    signature: Mapped[str] = mapped_column(String(64), primary_key=True)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source: Mapped[str] = mapped_column(String(30), nullable=False)
+    nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ClearanceAuditEvent(Base):
+    """Append-only history of every clearance change (H9).
+
+    ClearanceRecord holds only current state, so overwrites left no timeline.
+    Each insert into this table is a durable audit event; rows are never
+    updated or deleted by the application. Kept without a student FK so the
+    history survives a Golden Record deletion.
+    """
+
+    __tablename__ = "clearance_audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    student_id: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    office: Mapped[OfficeType] = mapped_column(Enum(OfficeType), nullable=False)
+    old_status: Mapped[ClearanceStatus | None] = mapped_column(Enum(ClearanceStatus), nullable=True)
+    new_status: Mapped[ClearanceStatus] = mapped_column(Enum(ClearanceStatus), nullable=False)
+    remarks: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(60), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
 
 class IngestionRejectionLog(Base):

@@ -86,6 +86,49 @@ def verify_drop_file_manifest(file_path: Path, manifest_path: Path) -> bytes:
     return raw_bytes
 
 
+def read_drop_manifest(manifest_path: Path) -> dict[str, Any]:
+    """Read a drop manifest after its HMAC signature has been verified."""
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SecurityError(f"Malformed manifest JSON {manifest_path.name}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SecurityError(f"Manifest {manifest_path.name} is not a JSON object")
+    return data
+
+
+def validate_drop_manifest_freshness(
+    manifest_data: dict[str, Any], max_age_seconds: int | None = None
+) -> None:
+    """Bound the lifetime of signed drops that include ``issued_at``.
+
+    Manifests without ``issued_at`` (legacy Starter Kit bundles) are still
+    single-use via the consumed-signature ledger in the importer.
+    """
+    issued_at = manifest_data.get("issued_at")
+    if not issued_at:
+        return
+    if not isinstance(issued_at, str):
+        raise SecurityError("Manifest issued_at must be an ISO-8601 timestamp string")
+    try:
+        issued = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise SecurityError("Manifest issued_at is not a valid ISO-8601 timestamp") from exc
+    if issued.tzinfo is None:
+        issued = issued.replace(tzinfo=timezone.utc)
+
+    age = (datetime.now(timezone.utc) - issued).total_seconds()
+    max_age = (
+        settings.DROP_MANIFEST_MAX_AGE_SECONDS if max_age_seconds is None else max_age_seconds
+    )
+    if age > max_age:
+        raise SecurityError(f"REJECTED {manifest_data.get('file', 'drop')}: signed manifest expired")
+    if age < -300:
+        raise SecurityError(
+            f"REJECTED {manifest_data.get('file', 'drop')}: signed manifest dated in the future"
+        )
+
+
 # Alias for backward compatibility
 verify_file_manifest = verify_drop_file_manifest
 

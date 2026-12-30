@@ -35,6 +35,8 @@ class Settings:
     )
     REGISTRAR_API_KEY: str = os.getenv("REGISTRAR_API_KEY", _DEMO_REGISTRAR_KEY)
     DROP_FOLDER_PATH: str = os.getenv("DROP_FOLDER_PATH", "./drop_folder")
+    # Signed drop manifests carrying issued_at are refused once older than this.
+    DROP_MANIFEST_MAX_AGE_SECONDS: int = int(os.getenv("DROP_MANIFEST_MAX_AGE_SECONDS", "86400"))
     NAGER_DATE_BASE_URL: str = os.getenv(
         "NAGER_DATE_BASE_URL", "https://date.nager.at/api/v3/PublicHolidays"
     )
@@ -44,8 +46,17 @@ class Settings:
         "CORS_ALLOW_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000"
     )
     # Show classroom/capstone quick-fill demo buttons in the staff login UI.
-    # Set DEMO_MODE=false in .env before any real school deployment.
-    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").strip().lower() in (
+    # Off by default: demo passwords are published in this repository, so a
+    # real deployment must explicitly opt in (and set DEMO_MODE=true only for
+    # a local demo).
+    DEMO_MODE: bool = os.getenv("DEMO_MODE", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    # Require a verified email OTP token for public clearance inquiries.
+    REQUIRE_EMAIL_OTP: bool = os.getenv("REQUIRE_EMAIL_OTP", "true").strip().lower() in (
         "1",
         "true",
         "yes",
@@ -92,6 +103,16 @@ class Settings:
             for origin in self.CORS_ALLOW_ORIGINS.split(",")
             if origin.strip()
         ]
+
+    @property
+    def otp_required_for_inquiry(self) -> bool:
+        """Enforce email OTP whenever delivery is actually possible.
+
+        In DEMO_MODE or without SMTP_HOST, no student can receive a code, so
+        the knowledge-based factor remains the only usable check; a real
+        deployment (SMTP configured, DEMO_MODE=false) requires the OTP proof.
+        """
+        return self.REQUIRE_EMAIL_OTP and not self.DEMO_MODE and bool(self.SMTP_HOST)
 
     @property
     def using_demo_hmac_key(self) -> bool:
