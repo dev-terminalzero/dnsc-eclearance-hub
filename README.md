@@ -216,3 +216,6 @@ python -m pytest -v
   ```
 
 ---
+
+## 9. Contributing & Branch Naming
+- **Branch names:** Every branch created for work in this repository and pushed to `origin` must be renamed/chosen as a short, descriptive `<type>/<slug>` name (e.g. `fix/manual-hold-import`) — with no connection to Arena or any LLM/AI tool, session ID, or generated workspace name. Rename any automatically created tool/session branch before pushing it. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full rule, examples, and rename steps.
