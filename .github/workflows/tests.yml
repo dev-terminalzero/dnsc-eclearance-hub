@@ -121,3 +121,19 @@ jobs:
             coverage.json
           if-no-files-found: warn
           retention-days: 14
+
+  frontend:
+    # app.js is covered by string-contract tests in the Python suite; this
+    # job additionally proves the served script parses under Node.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Check frontend JavaScript syntax
+        run: node --check static/app.js
