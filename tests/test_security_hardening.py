@@ -75,9 +75,10 @@ def test_startup_refuses_persisted_demo_passwords_outside_demo_mode(monkeypatch)
     with pytest.raises(RuntimeError, match="registrar_admin"):
         main_module._assert_no_demo_passwords()
 
-    assert "osa_officer" in main_module._find_demo_password_accounts(
-        TestingSessionLocal()
-    )
+    # Close every session: a leaked read transaction holds ACCESS SHARE locks
+    # on PostgreSQL that block the fixture's drop_all indefinitely.
+    with TestingSessionLocal() as db:
+        assert "osa_officer" in main_module._find_demo_password_accounts(db)
 
     with TestingSessionLocal() as db:
         for user in db.scalars(select(StaffUser)).all():
@@ -85,7 +86,8 @@ def test_startup_refuses_persisted_demo_passwords_outside_demo_mode(monkeypatch)
         db.commit()
 
     main_module._assert_no_demo_passwords()
-    assert main_module._find_demo_password_accounts(TestingSessionLocal()) == []
+    with TestingSessionLocal() as db:
+        assert main_module._find_demo_password_accounts(db) == []
 
 
 def test_email_otp_really_gates_public_inquiry_and_slips(monkeypatch):
