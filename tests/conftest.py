@@ -4,6 +4,13 @@ The engine, the dependency override and the TestClient live in
 ``tests/support.py`` so test modules can import them directly; only the
 per-test fixtures belong here.
 """
+import os
+
+# Isolate the suite from a developer's local .env file: this must run before
+# api.main / support import core.config, whose Settings defaults are frozen
+# at import time. Explicit process env vars (CI, TEST_DATABASE_URL) still apply.
+os.environ["DNSC_DISABLE_DOTENV"] = "1"
+
 import pytest
 
 import api.main as main_module

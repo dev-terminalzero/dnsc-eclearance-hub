@@ -1,6 +1,9 @@
 """Regression tests for auth defaults, lockout scope, OTP gating and audit history."""
 
 import dataclasses
+import os
+import subprocess
+import sys
 
 import pytest
 from sqlalchemy import select
@@ -10,7 +13,7 @@ from core.config import Settings, settings
 from core.models import OfficeType, StaffUser
 from security.crypto import generate_clearance_slip_token, hash_password
 from security.otp import create_student_otp
-from support import TestingSessionLocal, client
+from support import REPO_ROOT, TestingSessionLocal, client
 
 STUDENT_ID = "2025-00001"
 
@@ -26,6 +29,40 @@ def test_demo_mode_is_off_by_default(monkeypatch):
     assert prod.otp_required_for_inquiry is True
     assert dataclasses.replace(prod, REQUIRE_EMAIL_OTP=False).otp_required_for_inquiry is False
     assert dataclasses.replace(prod, DEMO_MODE=True).otp_required_for_inquiry is False
+
+
+def test_local_dotenv_does_not_leak_into_test_settings():
+    """A developer .env must not change test defaults (fresh subprocess)."""
+    env_path = REPO_ROOT / ".env"
+    if env_path.exists():
+        pytest.skip("refusing to touch a developer .env in the repo root")
+
+    env_path.write_text(
+        "DEMO_MODE=true\nSMTP_HOST=leaked.example.test\n", encoding="utf-8"
+    )
+    try:
+        env = dict(os.environ)
+        for key in ("DEMO_MODE", "SMTP_HOST", "DNSC_DISABLE_DOTENV"):
+            env.pop(key, None)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.path.insert(0, 'tests'); import conftest; "
+                "from core.config import settings; "
+                "print(settings.DEMO_MODE); print(settings.SMTP_HOST or 'EMPTY')",
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        env_path.unlink(missing_ok=True)
+
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[-2:] == ["False", "EMPTY"]
 
 
 def test_lockout_is_scoped_to_source_address(monkeypatch):

@@ -171,7 +171,7 @@ python scheduler.py --interval 300
 ---
 
 ### 7. Running the Automated Test Suite
-- Run the full pytest suite (173 unit, integration, trap, and security tests, split by area):
+- Run the full pytest suite (174 unit, integration, trap, and security tests, split by area):
 ```powershell
 python -m pytest -v
 
@@ -185,7 +185,7 @@ python -m pytest -v
 $env:TEST_DATABASE_URL = "postgresql+psycopg2://dnsc:dnsc@localhost:5432/dnsc_test"
 python -m pytest -v
 ```
-  The full 173-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
+  The full 174-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
   `postgres:16` service container, and it was verified locally over both TCP and a
   Unix socket), so the SQLite test database is a speed choice, not a coverage limit.
   Without Docker you can get a throwaway server with `pip install pgserver`:
