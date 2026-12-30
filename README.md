@@ -178,6 +178,7 @@ python -m pytest -v
 ```
 - The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_data_integrity_feeds`, `test_importers`, `test_manual_hold_protection`, `test_migrations`, `test_operations`, `test_reports_pdf`, `test_security_hardening`, `test_feed_and_holiday_hardening`, `test_manage_staff`.
 - Lint and syntax checks: `ruff check .` (config in `pyproject.toml`).
+- Coverage: the `coverage` CI job runs the suite under `pytest-cov` (reporting only, no fail-under gate yet) and uploads `coverage.xml`/`coverage.json` artifacts; the term-missing table is in its job log. Locally: `python -m pytest -q --cov=api --cov=core --cov=importers --cov=security --cov=services --cov=scheduler --cov-report=term-missing`.
 - Dependency review: `pip-audit -r requirements.txt` runs as its own CI job and blocks the build; Dependabot keeps the pins current (grouped minor/patch PRs, weekly). One advisory is ignored with a reason: `CVE-2026-137940` in Pillow has no fixed release yet and needs `ImageMath` arithmetic on a crafted TIFF, which this app never does — Pillow is only a reportlab dependency and the PDF path is text-only.
 - Run the same tests against PostgreSQL instead of in-memory SQLite:
 ```powershell
