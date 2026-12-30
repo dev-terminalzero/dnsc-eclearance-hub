@@ -171,12 +171,12 @@ python scheduler.py --interval 300
 ---
 
 ### 7. Running the Automated Test Suite
-- Run the full pytest suite (164 unit, integration, trap, and security tests, split by area):
+- Run the full pytest suite (173 unit, integration, trap, and security tests, split by area):
 ```powershell
 python -m pytest -v
 
 ```
-- The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_data_integrity_feeds`, `test_importers`, `test_manual_hold_protection`, `test_migrations`, `test_operations`, `test_reports_pdf`, `test_security_hardening`.
+- The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_data_integrity_feeds`, `test_importers`, `test_manual_hold_protection`, `test_migrations`, `test_operations`, `test_reports_pdf`, `test_security_hardening`, `test_feed_and_holiday_hardening`, `test_manage_staff`.
 - Lint and syntax checks: `ruff check .` (config in `pyproject.toml`).
 - Dependency review: `pip-audit -r requirements.txt` runs as its own CI job and blocks the build; Dependabot keeps the pins current (grouped minor/patch PRs, weekly). One advisory is ignored with a reason: `CVE-2026-137940` in Pillow has no fixed release yet and needs `ImageMath` arithmetic on a crafted TIFF, which this app never does — Pillow is only a reportlab dependency and the PDF path is text-only.
 - Run the same tests against PostgreSQL instead of in-memory SQLite:
@@ -184,7 +184,7 @@ python -m pytest -v
 $env:TEST_DATABASE_URL = "postgresql+psycopg2://dnsc:dnsc@localhost:5432/dnsc_test"
 python -m pytest -v
 ```
-  The full 164-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
+  The full 173-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
   `postgres:16` service container, and it was verified locally over both TCP and a
   Unix socket), so the SQLite test database is a speed choice, not a coverage limit.
   Without Docker you can get a throwaway server with `pip install pgserver`:
