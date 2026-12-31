@@ -438,3 +438,55 @@ def test_demo_otp_code_is_emitted_to_a_configured_handler(monkeypatch):
 
     assert delivery == "console"
     assert any("424242" in record.getMessage() for record in captured)
+
+
+def test_every_workflow_action_is_sha_pinned():
+    """CI supply chain: every ``uses:`` is pinned to a full commit SHA.
+
+    A floating major-version tag can be re-pointed upstream, silently
+    changing what runs on every push; the ``# v7`` comment beside each pin
+    records the major version the SHA was resolved from.
+    """
+    workflows = REPO_ROOT / ".github" / "workflows"
+    pinned = 0
+    for path in sorted(workflows.glob("*.yml")):
+        refs = re.findall(r"uses:\s*[\w./-]+@([^\s#]+)", path.read_text(encoding="utf-8"))
+        for ref in refs:
+            assert re.fullmatch(r"[0-9a-f]{40}", ref), f"{path.name}: {ref} is not a full SHA"
+            pinned += 1
+    assert pinned >= 10, pinned
+
+
+def test_docker_smoke_workflow_boots_the_compose_stack():
+    """The docker workflow must exercise the deployment path, not just build.
+
+    It starts the real compose stack with the two secrets compose refuses
+    to boot without, waits on /health, verifies the migrated database
+    landed on the volume, and always tears the stack down.
+    """
+    workflow = (REPO_ROOT / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8")
+
+    assert "docker compose up -d --build" in workflow
+    assert "http://127.0.0.1:8000/health" in workflow
+    assert '"healthy"' in workflow
+    assert "test -f /data/dnsc_hub.db" in workflow
+    assert "JWT_SECRET_KEY" in workflow
+    assert "STARTER_HMAC_KEY" in workflow
+    assert "docker compose logs" in workflow
+    assert "if: always()" in workflow
+    assert "docker compose down -v" in workflow
+
+
+def test_header_logo_is_a_marked_temporary_placeholder():
+    """Until ICT provides the official logo asset, the header badge is a
+    plain text placeholder — labelled as such for assistive tech and
+    sighted users, and never a reproduction of the official seal. When the
+    real asset arrives this test is updated to assert the <img> instead.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    css = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+
+    assert 'class="brand-placeholder"' in html
+    assert "Temporary placeholder" in html
+    assert "official logo to be provided by ICT" in html
+    assert ".brand-placeholder" in css
