@@ -1,7 +1,14 @@
 # Project Directives
 
-**Version 1.5 · Last updated 2026-12-30**
+**Version 1.6 · Last updated 2026-12-30**
 
+> **v1.6:** works the first open confirmations against official sources — locates
+> the DNSC Citizen's Charter Handbook 2026 (Student Clearance entry) and the
+> RA 11032 processing-time caps behind the 10-business-day question, and records
+> the verified NPC Circular 16-03 breach deadlines. The Charter entry's exact
+> classification/processing time and the DPO/RMU series mapping remain TBD.
+> No General Rule was changed.
+>
 > **v1.5:** fills the Project Profile below from the codebase (each item marked
 > found / user-stated / checked-external / assumed / TBD), records the verified
 > NAP GRDS 2023 retention frame and the user-stated 10-business-day SLA, and
@@ -226,9 +233,23 @@
   (movable Islamic holidays are absent from the fallback — the live API is
   authoritative for them). **User-stated (2026-12-30):** the 10-business-day
   target is believed to be the official DNSC service standard, subject to
-  later verification/change — **TBD:** cite the official issuance and the event
-  that starts the clock before treating it as settled policy; note the code
-  currently counts from the inquiry date, not from a recorded request date.
+  later verification/change. **Checked (external, 2026-12-30):** DNSC's
+  Citizen's Charter Handbook 2026 (1st Edition, linked from
+  `dnsc.edu.ph/citizens-charter/`) lists a Finance Services Division external
+  service "Student Clearance" at handbook p.75 — that entry is the issuance to
+  verify against, but its classification and prescribed processing time sit
+  beyond the 30-page extraction limit of the tools used here, so they are
+  **not yet read**. The statutory frame they must fit is RA 11032 §§6/9:
+  prescribed processing times in the Charter may not exceed **3 working days**
+  (simple), **7 working days** (complex), or **20 working days** (highly
+  technical / public health, safety, morals or policy), counted from receipt
+  of the complete application (one equal-length extension only, with prior
+  written notice). A 10-business-day standard is therefore consistent only if
+  the Charter classifies the service as highly technical (or a special law
+  applies); if it is simple/complex, 10 days conflicts. **TBD — read handbook
+  pp.73–83 and confirm:** classification, processing time, start event
+  (complete application vs. the code's current inquiry-date count), and who is
+  alerted as deadlines approach. Do not change the deadline in code until then.
   **Found:** timestamps are stored in UTC; deadline dates use the server's
   local `date.today()` — no `Asia/Manila` handling was found, so the deployment
   timezone must be confirmed/set deliberately. **Gap vs Rule 31:** no proactive
@@ -285,11 +306,18 @@
   valid until 2027-01-20. **Found:** the app never accepts identity factors in
   query strings, masks student IDs in staff queues/logs, stores only digests
   of session tokens and OTP codes, and keeps personal data out of rejection
-  reasons where the raw payload is the sensitive part. **TBD — needs
-  confirmation:** the named incident contact/escalation owner, the breach plan,
-  and the exact NPC notification route/deadlines the DPO applies (verify the
-  current NPC circular before hard-coding any deadline); whether this system
-  has any separate registration duty.
+  reasons where the raw payload is the sensitive part. **Checked (external,
+  2026-12-30):** under NPC Circular No. 16-03, mandatory notification applies
+  only when all statutory elements concur (sensitive personal information or
+  identity-fraud-enabling data; reasonable belief of unauthorised acquisition;
+  real risk of serious harm); where it applies, the PIC must notify the NPC
+  (via the DBNMS) **and** affected data subjects **within 72 hours** of
+  knowledge or reasonable belief, submit the full report within **5 days**
+  unless granted more time, and may not delay where ≥100 data subjects are
+  involved or disclosure of sensitive personal information will harm/adversely
+  affect them. **TBD — needs confirmation:** the named incident contact/
+  escalation owner and breach plan that operationalise those deadlines, and
+  whether this system has any separate registration duty.
 
 ### Commands and Operations
 
@@ -323,7 +351,8 @@
 
 ### Known gaps against the General Rules (do not treat TBD as implemented)
 
-- Rule 25: incident contact, breach plan, and exact NPC deadlines — TBD above.
+- Rule 25: NPC breach deadlines are now verified (72 h / 5-day full report);
+  DNSC's incident contact/escalation owner and breach plan remain TBD.
 - Rule 31: staff alerts before a deadline lapses — not found (display only).
 - Rule 36 / Rule 29: documented, tested backup-and-restore procedure — TBD.
 - Rule 21: MFA for privileged accounts — not implemented; requirement TBD.
@@ -332,14 +361,18 @@
 
 ### Open confirmations (owner / DPO / RMU)
 
-1. Official issuance for the 10-business-day standard, its start event, and
-   who is alerted as deadlines approach.
+1. Read the Citizen's Charter Handbook 2026 "Student Clearance" entry
+   (Finance Services Division, handbook pp.73–83): confirm its classification
+   and prescribed processing time against RA 11032's 3/7/20-working-day caps,
+   the event that starts the clock, and who is alerted as deadlines approach.
+   Until then the code's 10 business days remain user-stated, not verified.
 2. Agency RDS / Data Privacy Manual series-to-table mapping and periods for
    students, clearance current/history, audit events, rejection logs, replay
    ledger, reports/exports, and backups; whether the IAIMS 10-year statement
    applies to this hub; legal-hold/post-audit conditions for accounting data.
-3. Incident contact, breach plan, NPC notification route/deadlines, and
-   data-subject-request handling.
+3. Incident contact/escalation owner and breach plan operationalising the
+   verified NPC 72-hour/5-day deadlines, plus data-subject-request handling.
+   (Deadlines themselves are resolved; see Privacy law above.)
 4. Backup owner/frequency/retention/location and restore-test schedule.
 5. Production hosting/TLS/proxy, server timezone (`Asia/Manila`), SMTP and
    Registrar/drop-producer owners, and secret/key rotation duties.
@@ -359,8 +392,14 @@
   2026-12-30 against DNSC's notice; re-check before that date.
 - **DNSC IAIMS student consent** ("retain … over a period of ten years"):
   checked 2026-12-30; applicability to this hub still TBD (item 2 above).
-- **10-business-day DNSC service standard:** user-stated 2026-12-30, pending
-  verification against the official issuance (item 1 above).
+- **DNSC Citizen's Charter Handbook 2026 (1st Edition)** — Finance Services
+  Division "Student Clearance" entry (handbook p.75) and RA 11032 §§6/9
+  processing-time caps (3/7/20 working days): issuance located and caps
+  checked 2026-12-30; the entry's own classification/processing time still to
+  be read (item 1 above). The code's 10-business-day target remains
+  user-stated until then.
+- **NPC Circular No. 16-03** (72-hour notification, 5-day full report,
+  DBNMS filing): checked 2026-12-30 against privacy.gov.ph.
 - **Nager.Date PH holidays** (live source; movable holidays proclaimed per
   year): re-check at each year rollover and when the fallback table is edited.
 - **Pinned dependencies and CI action versions** (`requirements.txt`,
