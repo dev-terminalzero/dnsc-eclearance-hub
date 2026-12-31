@@ -76,8 +76,64 @@ jobs:
         # ImageMath.divides/modulos with a -1 operand against a crafted TIFF;
         # the Hub calls neither ImageMath nor any Pillow parser (Pillow arrives
         # only as a reportlab dependency and the PDF path here is text-only).
-        # Remove the ignore as soon as an advisory fix ships - Dependabot opens
-        # the PR for it.
+        # Remove the ignore as soon as an advisory fix ships, by updating the
+        # pin by hand in a reviewed commit.
         run: >-
           pip-audit -r requirements.txt
           --ignore-vuln CVE-2026-137940
+
+  coverage:
+    # Reporting only (no fail-under gate yet): the term-missing table lands
+    # in the job log and the XML/JSON reports are kept as artifacts so
+    # untested branches stay visible instead of hidden behind a test count.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run test suite with coverage
+        run: >-
+          python -m pytest -q
+          --cov=api --cov=core --cov=importers --cov=security --cov=services --cov=scheduler
+          --cov-report=term-missing
+          --cov-report=xml:coverage.xml
+          --cov-report=json:coverage.json
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ github.run_id }}
+          path: |
+            coverage.xml
+            coverage.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend:
+    # app.js is covered by string-contract tests in the Python suite; this
+    # job additionally proves the served script parses under Node.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Check frontend JavaScript syntax
+        run: node --check static/app.js

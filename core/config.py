@@ -5,8 +5,12 @@ from dataclasses import dataclass
 from dotenv import load_dotenv
 
 # Load a local .env file when present. This makes the documented
-# "copy .env.example to .env" workflow actually take effect.
-load_dotenv()
+# "copy .env.example to .env" workflow actually take effect. Tests opt out
+# via DNSC_DISABLE_DOTENV (set in tests/conftest.py before any app import)
+# so a developer's local .env can never leak into the suite; explicit
+# process environment variables still apply.
+if not os.getenv("DNSC_DISABLE_DOTENV"):
+    load_dotenv()
 
 # The clearance-slip signing key must never fall back to a publicly known
 # value. If no key is configured we generate a random per-process key so the
