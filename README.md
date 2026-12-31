@@ -171,12 +171,12 @@ python scheduler.py --interval 300
 ---
 
 ### 7. Running the Automated Test Suite
-- Run the full pytest suite (174 unit, integration, trap, and security tests, split by area):
+- Run the full pytest suite (188 unit, integration, trap, and security tests, split by area):
 ```powershell
 python -m pytest -v
 
 ```
-- The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_data_integrity_feeds`, `test_importers`, `test_manual_hold_protection`, `test_migrations`, `test_operations`, `test_reports_pdf`, `test_security_hardening`, `test_feed_and_holiday_hardening`, `test_manage_staff`.
+- The suite is organised as `tests/support.py` (engine, app wiring, helpers), `tests/conftest.py` (per-test fixtures) and one module per area: `test_crypto_and_identity`, `test_auth_and_seeding`, `test_api_clearance`, `test_data_integrity_feeds`, `test_importers`, `test_manual_hold_protection`, `test_migrations`, `test_operations`, `test_reports_pdf`, `test_security_hardening`, `test_feed_and_holiday_hardening`, `test_manage_staff`, `test_scheduler_main`.
 - Lint and syntax checks: `ruff check .` (config in `pyproject.toml`), plus a `frontend` CI job that runs `node --check static/app.js` so the served script is proven to parse.
 - Coverage: the `coverage` CI job runs the suite under `pytest-cov` (reporting only, no fail-under gate yet) and uploads `coverage.xml`/`coverage.json` artifacts; the term-missing table is in its job log. Locally: `python -m pytest -q --cov=api --cov=core --cov=importers --cov=security --cov=services --cov=scheduler --cov-report=term-missing`.
 - Dependency review: `pip-audit -r requirements.txt` runs as its own CI job and blocks the build; pins are updated by hand in reviewed, human-authored commits (no dependency bots — see `PROJECT_DIRECTIVES.md` rules 38–41). One advisory is ignored with a reason: `CVE-2026-137940` in Pillow has no fixed release yet and needs `ImageMath` arithmetic on a crafted TIFF, which this app never does — Pillow is only a reportlab dependency and the PDF path is text-only.
@@ -185,7 +185,7 @@ python -m pytest -v
 $env:TEST_DATABASE_URL = "postgresql+psycopg2://dnsc:dnsc@localhost:5432/dnsc_test"
 python -m pytest -v
 ```
-  The full 174-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
+  The full 188-test suite passes unchanged on PostgreSQL 16 (CI runs it on a stock
   `postgres:16` service container, and it was verified locally over both TCP and a
   Unix socket), so the SQLite test database is a speed choice, not a coverage limit.
   Without Docker you can get a throwaway server with `pip install pgserver`:
@@ -208,7 +208,7 @@ python -m pytest -v
 - **Degraded holiday calendar:** when Nager.Date is unreachable the built-in PH calendar is used **and** a warning is logged, so an SLA deadline computed from a fallback is never silent.
 - **Content-Security-Policy:** the served page carries `script-src 'self'` and `style-src 'self'` with no `'unsafe-inline'` anywhere — not for scripts, not for styles, and not for style attributes. The templates carry no `style=""` at all: they use the utility classes at the end of `static/styles.css` and the `hidden` attribute, and `static/index.html` holds no `<style>` elements and no `on*` attributes. Interactive elements declare intent with `data-action` / `data-change-action` / `data-input-action` / `data-submit-action` attributes that one delegated listener per event type in `static/app.js` dispatches.
 - **Database PRAGMAs:** WAL, `synchronous=NORMAL`, `busy_timeout` and `foreign_keys=ON` are attached to the Hub's own engine instance rather than to the `Engine` class, so tests, Alembic and any other engine in the process keep their own connection settings.
-- **Docker:** Build and start the Hub API with `docker compose up --build` (runs `alembic upgrade head` automatically on boot). `JWT_SECRET_KEY` and `STARTER_HMAC_KEY` are required — compose refuses to start without them instead of falling back to a published placeholder. The image runs as the unprivileged `appuser` with a read-only root filesystem, no new privileges and all capabilities dropped; only the `hub_data` and `hub_drop_folder` volumes plus `/tmp` are writable. `.dockerignore` keeps `.git`, `.venv`, secrets, tests, docs and demo scripts out of the image.
+- **Docker:** Build and start the Hub API with `docker compose up --build` (runs `alembic upgrade head` automatically on boot). `JWT_SECRET_KEY` and `STARTER_HMAC_KEY` are required — compose refuses to start without them instead of falling back to a published placeholder. The image runs as the unprivileged `appuser` with a read-only root filesystem, no new privileges and all capabilities dropped; only the `hub_data` and `hub_drop_folder` volumes plus `/tmp` are writable. `.dockerignore` keeps `.git`, `.venv`, secrets, tests, docs and demo scripts out of the image. CI also boot-smokes this stack (`docker` workflow): the image is built and started with dummy secrets, `/health` must answer, the migrated database must exist on the volume, and the stack is always torn down.
 
   ```bash
   export JWT_SECRET_KEY=$(openssl rand -hex 32)

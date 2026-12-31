@@ -1,0 +1,58 @@
+name: docker
+
+# Boot-smoke the real deployment path: build the image and start the exact
+# docker-compose stack (read-only root filesystem, named volumes, dropped
+# capabilities, Alembic upgrade on boot) with dummy secrets, then require
+# /health to answer. The string-contract tests in test_operations.py can
+# prove the Dockerfile/compose contents but not that the image actually
+# boots, migrates, and serves — this job can. Bounded timeout plus log
+# dump on failure keep any stall diagnosable instead of hanging.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Dummy CI-only values: compose refuses to boot without them, and a
+      # fresh volume with DEMO_MODE=false simply leaves staff unprovisioned
+      # (logged) while serving — exactly the production first-boot path.
+      JWT_SECRET_KEY: ci-only-secret-not-used-anywhere
+      STARTER_HMAC_KEY: ci-only-drop-signing-key
+      DEMO_MODE: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build and start the compose stack
+        run: docker compose up -d --build
+
+      - name: Wait for the Hub to become healthy
+        run: |
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/health | grep -q '"healthy"'; then
+              echo "Hub healthy after $attempt attempt(s)."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Hub did not become healthy in time." >&2
+          exit 1
+
+      - name: Verify migrations created the database on the volume
+        run: docker compose exec -T hub test -f /data/dnsc_hub.db
+
+      - name: Show stack logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Tear down the stack
+        if: always()
+        run: docker compose down -v

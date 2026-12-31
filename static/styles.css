@@ -62,6 +62,33 @@
         font-size: 0.82rem;
         color: #cbd5e1;
       }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-width: 0;
+      }
+      /* Temporary logo placeholder (see index.html): a plain text badge in
+         the institutional palette, deliberately not a reproduction of the
+         official seal. Replaced by the ICT-provided asset later. */
+      .brand-placeholder {
+        flex: 0 0 auto;
+        width: 52px;
+        height: 52px;
+        border-radius: 50%;
+        background: var(--gold);
+        color: var(--primary-dark);
+        border: 2px solid rgba(255, 255, 255, 0.65);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8rem;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+      }
+      .brand-text {
+        min-width: 0;
+      }
 
       .auth-widget {
         display: flex;
@@ -759,6 +786,11 @@
         }
         .brand p {
           font-size: 0.75rem;
+        }
+        .brand-placeholder {
+          width: 44px;
+          height: 44px;
+          font-size: 0.7rem;
         }
         .user-menu-btn {
           max-width: 100%;
